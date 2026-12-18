@@ -15,6 +15,7 @@ EXPECTED_TOOLS = {
     "add_application",
     "add_applications",
     "update_status",
+    "undo_status_change",
     "add_note",
     "get_application",
     "list_applications",

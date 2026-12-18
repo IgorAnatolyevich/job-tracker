@@ -48,6 +48,7 @@ The database lives in `~/.job-tracker/tracker.db`. Set `JOB_TRACKER_DB` to use a
 | `add_application` | Add one application. Status defaults to `applied` if a date is given, else `wishlist`. |
 | `add_applications` | Bulk add, for importing a pasted list. Bad items and duplicates are skipped with a reason, the rest go through. |
 | `update_status` | Move an application through its lifecycle, with an optional note. |
+| `undo_status_change` | Take back the latest status change, made by mistake. |
 | `add_note` | Attach a note. |
 | `get_application` | One application with its notes and status history. |
 | `list_applications` | Filter by status, company, tag, posting status. Newest first. |
@@ -67,16 +68,22 @@ not say when the reply came.
 ## Rules the code enforces
 
 - Statuses: `wishlist`, `applied`, `screening`, `interview`, `offer`, `rejected`, `ghosted`, `withdrawn`.
-- `rejected` and `withdrawn` are final. `ghosted` is not: companies do answer late.
+- Status only moves forward: `wishlist` → `applied` → `screening` → `interview` → `offer`, and
+  any stage can skip ahead. `rejected`, `ghosted` and `withdrawn` take an application out of
+  the process. An offer ends `rejected` (taken back) or `withdrawn` (declined).
+- `rejected` and `withdrawn` are final. `ghosted` is not: companies do answer late, and a late
+  reply moves it to screening or later.
   A finished application has no follow-up date: finishing clears it, and setting one is refused.
+- A wrong change is undone with `undo_status_change`, which removes it from the history, rather
+  than corrected by moving backwards. The history stays a true record for the analytics.
 - Follow-ups plan themselves: sending an application, or moving it to screening, interview or
-  offer, sets the follow-up a week later (counted from the application date when it is sent),
-  unless a later one is already planned. Ghosting clears it. Set `JOB_TRACKER_FOLLOW_UP_DAYS`
-  to change the week, or to `0` to turn this off.
+  offer, sets the follow-up a week later (counted from the application date when it is sent).
+  A date you set yourself is never moved; finishing or ghosting clears any date. Set
+  `JOB_TRACKER_FOLLOW_UP_DAYS` to change the week, or to `0` to turn this off.
 - "No news" counts from the last recorded status change, or from the application date if there
   was none since: an application imported a week after it was sent has been quiet for a week.
-- An application cannot go back to the wishlist. A wishlist entry must be applied before it can be
-  `rejected` or `ghosted`; withdrawing it means it was never sent.
+- A wishlist entry must be applied before it can be `rejected` or `ghosted`; withdrawing it
+  means it was never sent.
 - An application date means the application was sent. Leaving the wishlist (except by
   withdrawing) sets it to today, and so does adding an entry past the wishlist without a date.
 - Company + role identify an application (case and spacing insensitive; the Cyrillic letters

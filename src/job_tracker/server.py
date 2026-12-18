@@ -105,10 +105,24 @@ def build_server(service: TrackerService) -> MCPServer:
     ) -> dict[str, Any]:
         """Change an application's status, optionally recording a note about why.
 
-        A wishlist entry can move to applied, screening, interview, offer or withdrawn; it
-        must be applied before it can be rejected or ghosted.
+        Status only moves forward: wishlist -> applied -> screening -> interview -> offer,
+        and any stage can skip ahead. rejected, ghosted and withdrawn take an application out
+        of the process; ghosted is not final, a late reply moves it to screening or later. A
+        wishlist entry must be applied before it can be rejected or ghosted. To fix a wrong
+        change, call undo_status_change instead of moving backwards.
         """
         return _dump(service.change_status(application_id, status, note))
+
+    @tool
+    def undo_status_change(application_id: int) -> dict[str, Any]:
+        """Take back the latest status change of an application, made by mistake.
+
+        The change is removed from the history and the application returns to its previous
+        status. Only the latest change can be undone; call again to undo the one before.
+        Notes are kept.
+        """
+        app, undone = service.undo_status_change(application_id)
+        return {"application": _dump(app), "undone": _dump(undone)}
 
     @tool
     def set_reply_date(application_id: int, replied_at: datetime) -> dict[str, Any]:
@@ -159,7 +173,9 @@ def build_server(service: TrackerService) -> MCPServer:
     def set_follow_up(application_id: int, follow_up_on: date | None = None) -> dict[str, Any]:
         """Set the date to follow up on an application; omit the date to clear it.
 
-        Rejected and withdrawn applications cannot get a follow-up date.
+        A date set here is kept when the status changes, until the application is rejected,
+        withdrawn or ghosted; only automatically planned dates move. Rejected and withdrawn
+        applications cannot get a follow-up date.
         """
         return _dump(service.set_follow_up(application_id, follow_up_on))
 

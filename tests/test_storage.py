@@ -317,3 +317,19 @@ def test_migration_2_repairs_data_written_under_the_old_rules(tmp_path: Path) ->
         assert store.get(2).applied_on is None  # withdrawn straight from the wishlist
         assert store.get(3).applied_on == date(2026, 11, 20)  # really applied, then withdrawn
         assert store.get(4).applied_on is None
+
+
+def test_migration_3_treats_existing_follow_ups_as_set_by_hand(tmp_path: Path) -> None:
+    db = tmp_path / "tracker.db"
+    _version_1_database(db)
+    with sqlite3.connect(db) as raw:
+        raw.execute("UPDATE applications SET follow_up_on = '2026-12-20' WHERE id = 1")
+    with Storage(db) as store:
+        app = store.get(1)
+        assert (app.follow_up_on, app.follow_up_auto) == (date(2026, 12, 20), False)
+
+
+def test_undoing_the_creation_entry_is_refused(storage: Storage) -> None:
+    storage.add(NewApplication(company="A", role="B", applied_on=date(2026, 12, 1)), now=NOW)
+    with pytest.raises(ValueError, match="creation entry"):
+        storage.undo_last_change(1, clear_applied_on=False, now=NOW)

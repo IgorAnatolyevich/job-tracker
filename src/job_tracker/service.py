@@ -24,8 +24,8 @@ from .models import (
     MAX_NOTE_LENGTH,
     OPEN_STATUSES,
     RESPONDED_STATUSES,
-    SENT_ONLY_STATUSES,
     TERMINAL_STATUSES,
+    TRANSITIONS,
     UNSENT_STATUSES,
     Application,
     FunnelStats,
@@ -92,6 +92,28 @@ class DailySummary(BaseModel):
     quiet_days: int
 
 
+def _check_transition(app_id: int, current: Status, target: Status) -> None:
+    if target is current:
+        raise InvalidTransitionError(f"application {app_id} is already {target.value}")
+    allowed = TRANSITIONS[current]
+    if target in allowed:
+        return
+    if not allowed:
+        reason = "a finished application cannot change status"
+    elif target is Status.WISHLIST:
+        reason = "an application cannot go back to the wishlist"
+    elif current is Status.WISHLIST:
+        reason = "it was never sent; mark it applied first"
+    else:
+        reason = "status only moves forward"
+    options = ", ".join(sorted(s.value for s in allowed)) or "none"
+    raise InvalidTransitionError(
+        f"application {app_id} cannot go from {current.value} to {target.value}: {reason} "
+        f"(allowed: {options}). If the last change was a mistake, undo it with "
+        "undo_status_change."
+    )
+
+
 def _clean_note(text: str) -> str:
     cleaned = text.strip()
     if not cleaned:
@@ -120,12 +142,33 @@ class TrackerService:
     def _today(self) -> date:
         return self._clock().date()
 
-    def _planned_follow_up(self, base: date, existing: date | None) -> date | None:
-        """The automatic follow-up date, unless a later one is already planned."""
+    def _auto_follow_up(self, base: date) -> date | None:
+        """The automatic follow-up date counted from ``base``, or None when turned off."""
         if self._follow_up_days is None:
-            return existing
-        planned = base + timedelta(days=self._follow_up_days)
-        return existing if existing is not None and existing > planned else planned
+            return None
+        return base + timedelta(days=self._follow_up_days)
+
+    def _replan_follow_up(self, app: Application, *, now: datetime) -> Application:
+        """Bring the follow-up in line with the application's (new) status.
+
+        A date the user set by hand is kept, unless the application is finished or ghosted:
+        then there is nothing to wait for and the follow-up is cleared either way. An
+        automatic date is replanned from today while the company is expected to answer, and
+        dropped otherwise.
+        """
+        manual = app.follow_up_on is not None and not app.follow_up_auto
+        if app.status in TERMINAL_STATUSES or app.status is Status.GHOSTED:
+            target, auto = None, False
+        elif manual:
+            return app
+        elif app.status not in WAITING_STATUSES:  # back on the wishlist
+            target, auto = None, False
+        else:
+            target = self._auto_follow_up(now.date())
+            auto = target is not None
+        if (target, auto) == (app.follow_up_on, app.follow_up_auto):
+            return app
+        return self._storage.set_follow_up(app.id, target, now=now, auto=auto)
 
     # -- commands ------------------------------------------------------------------------
 
@@ -137,11 +180,13 @@ class TrackerService:
             if new.applied_on is None and status not in UNSENT_STATUSES:
                 # Recorded past the wishlist without a date: it was sent no later than today.
                 new = new.model_copy(update={"applied_on": self._today()})
+            auto = False
             if new.follow_up_on is None and status in WAITING_STATUSES:
                 base = new.applied_on if status is Status.APPLIED and new.applied_on else None
-                follow_up = self._planned_follow_up(base or self._today(), None)
+                follow_up = self._auto_follow_up(base or self._today())
                 new = new.model_copy(update={"follow_up_on": follow_up})
-            return self._storage.add(new, now=self._clock())
+                auto = follow_up is not None
+            return self._storage.add(new, now=self._clock(), follow_up_auto=auto)
 
     def _refuse_duplicates(self, new: NewApplication) -> None:
         existing = self._storage.find_by_company_role(new.company, new.role)
@@ -186,34 +231,38 @@ class TrackerService:
         note_text = _clean_note(note) if note and note.strip() else None
         with self._storage.atomic():
             current = self._storage.get(app_id)
-            if status is current.status:
-                raise InvalidTransitionError(f"application {app_id} is already {status.value}")
-            if current.status in TERMINAL_STATUSES:
-                raise InvalidTransitionError(
-                    f"application {app_id} is {current.status.value}; a finished application "
-                    "cannot change status"
-                )
-            if status is Status.WISHLIST:
-                raise InvalidTransitionError("an application cannot go back to the wishlist")
-            if current.status is Status.WISHLIST and status in SENT_ONLY_STATUSES:
-                raise InvalidTransitionError(
-                    f"application {app_id} is still on the wishlist, so it cannot be "
-                    f"{status.value}; mark it applied first"
-                )
-
+            _check_transition(app_id, current.status, status)
             now = self._clock()
             sending = current.applied_on is None and status not in UNSENT_STATUSES
             applied_on = self._today() if sending else None
             updated = self._storage.set_status(app_id, status, now=now, applied_on=applied_on)
-            if status in WAITING_STATUSES:
-                follow_up = self._planned_follow_up(self._today(), updated.follow_up_on)
-            else:  # finished or ghosted: nothing to wait for (a nudge can be set explicitly)
-                follow_up = None
-            if follow_up != updated.follow_up_on:
-                updated = self._storage.set_follow_up(app_id, follow_up, now=now)
+            updated = self._replan_follow_up(updated, now=now)
             if note_text:
                 self._storage.add_note(app_id, note_text, now=now)
             return updated
+
+    def undo_status_change(self, app_id: int) -> tuple[Application, StatusChange]:
+        """Take back the latest status change, made by mistake.
+
+        The change disappears from the history, as if it never happened, and the
+        application returns to its previous status. Notes stay. Returns the application and
+        the change that was undone.
+        """
+        with self._storage.atomic():
+            self._storage.get(app_id)  # raises NotFoundError for unknown ids
+            last = self._storage.history(app_id)[-1]
+            if last.from_status is None:
+                raise NotAllowedError(
+                    f"application {app_id} has no status change to undo; its status is the one "
+                    "it was added with"
+                )
+            now = self._clock()
+            # Leaving the wishlist is what set the application date (a wishlist entry has none).
+            self._storage.undo_last_change(
+                app_id, clear_applied_on=last.from_status is Status.WISHLIST, now=now
+            )
+            restored = self._replan_follow_up(self._storage.get(app_id), now=now)
+            return restored, last
 
     def set_reply_date(self, app_id: int, replied_at: datetime) -> list[StatusChange]:
         """Record when the reply came for an application imported already answered.
@@ -262,7 +311,8 @@ class TrackerService:
                     f"application {app_id} is {current.status.value}; a finished application "
                     "has nothing to follow up"
                 )
-            return self._storage.set_follow_up(app_id, on, now=self._clock())
+            # Set by hand: automatic replanning leaves it alone from now on.
+            return self._storage.set_follow_up(app_id, on, now=self._clock(), auto=False)
 
     def set_posting_status(self, app_id: int, posting_status: PostingStatus) -> Application:
         return self._storage.set_posting_status(

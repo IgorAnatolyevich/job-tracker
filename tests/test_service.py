@@ -170,6 +170,81 @@ def test_ghosted_applications_can_come_back(service: TrackerService) -> None:
     assert service.change_status(app.id, Status.INTERVIEW).status is Status.INTERVIEW
 
 
+@pytest.mark.parametrize(
+    ("path", "backwards"),
+    [
+        ([Status.OFFER], Status.APPLIED),
+        ([Status.OFFER], Status.INTERVIEW),
+        ([Status.INTERVIEW], Status.SCREENING),
+        ([Status.SCREENING], Status.APPLIED),
+        ([Status.GHOSTED], Status.APPLIED),  # a late reply is screening or later
+        ([Status.OFFER], Status.GHOSTED),  # an offer is answered, not ghosted
+    ],
+)
+def test_status_never_moves_backwards(
+    service: TrackerService, path: list[Status], backwards: Status
+) -> None:
+    app = applied(service, "Acme")
+    for step in path:
+        service.change_status(app.id, step)
+    with pytest.raises(InvalidTransitionError, match="undo_status_change"):
+        service.change_status(app.id, backwards)
+    assert service.get(app.id).status is path[-1]
+    assert len(service.details(app.id)[2]) == len(path) + 1  # nothing recorded
+
+
+def test_every_stage_can_skip_ahead_and_end(service: TrackerService) -> None:
+    for end in (Status.REJECTED, Status.WITHDRAWN):
+        app = applied(service, f"Skip {end}")
+        service.change_status(app.id, Status.OFFER)
+        assert service.change_status(app.id, end).status is end
+
+
+def test_undo_takes_back_a_wrong_change(service: TrackerService) -> None:
+    app = applied(service, "Acme")
+    service.change_status(app.id, Status.SCREENING)
+    service.change_status(app.id, Status.OFFER, note="meant interview")
+    restored, undone = service.undo_status_change(app.id)
+    assert (undone.from_status, undone.to_status) == (Status.SCREENING, Status.OFFER)
+    assert restored.status is Status.SCREENING
+    history = service.details(app.id)[2]
+    assert [h.to_status for h in history] == [Status.APPLIED, Status.SCREENING]
+    assert [n.text for n in service.details(app.id)[1]] == ["meant interview"]  # notes stay
+    assert service.change_status(app.id, Status.INTERVIEW).status is Status.INTERVIEW
+
+
+def test_undo_can_reopen_a_finished_application(service: TrackerService) -> None:
+    app = applied(service, "Acme")
+    service.change_status(app.id, Status.REJECTED)
+    restored, _ = service.undo_status_change(app.id)
+    assert restored.status is Status.APPLIED
+    assert restored.follow_up_on is not None and restored.follow_up_auto
+
+
+def test_undoing_the_send_puts_the_entry_back_on_the_wishlist(service: TrackerService) -> None:
+    app = add(service)
+    service.change_status(app.id, Status.APPLIED)
+    restored, _ = service.undo_status_change(app.id)
+    assert (restored.status, restored.applied_on, restored.follow_up_on) == (
+        Status.WISHLIST,
+        None,
+        None,
+    )
+    assert service.funnel_stats().applied == 0
+
+
+def test_undo_stops_at_the_status_the_application_was_added_with(
+    service: TrackerService,
+) -> None:
+    app = applied(service, "Acme")
+    service.change_status(app.id, Status.SCREENING)
+    service.undo_status_change(app.id)
+    with pytest.raises(NotAllowedError, match="no status change to undo"):
+        service.undo_status_change(app.id)
+    with pytest.raises(NotFoundError):
+        service.undo_status_change(999)
+
+
 def test_cannot_go_back_to_the_wishlist(service: TrackerService) -> None:
     app = applied(service, "Acme")
     with pytest.raises(InvalidTransitionError, match="wishlist"):

@@ -90,6 +90,10 @@ _MIGRATIONS: tuple[str, ...] = (
     UPDATE applications SET applied_on = substr(created_at, 1, 10)
      WHERE applied_on IS NULL AND status NOT IN ('wishlist', 'withdrawn');
     """,
+    # 3: remember whether the follow-up date was planned automatically (existing ones were not)
+    """
+    ALTER TABLE applications ADD COLUMN follow_up_auto INTEGER NOT NULL DEFAULT 0;
+    """,
 )
 
 SCHEMA_VERSION = len(_MIGRATIONS)
@@ -133,6 +137,7 @@ def _to_application(row: sqlite3.Row) -> Application:
         posting_status=PostingStatus(row["posting_status"]),
         last_checked=_date(row["last_checked"]),
         follow_up_on=_date(row["follow_up_on"]),
+        follow_up_auto=bool(row["follow_up_auto"]),
         tags=json.loads(row["tags"]),
         created_at=datetime.fromisoformat(row["created_at"]),
         updated_at=datetime.fromisoformat(row["updated_at"]),
@@ -245,7 +250,9 @@ class Storage:
 
     # -- writes --------------------------------------------------------------------------
 
-    def add(self, new: NewApplication, *, now: datetime) -> Application:
+    def add(
+        self, new: NewApplication, *, now: datetime, follow_up_auto: bool = False
+    ) -> Application:
         status = new.resolved_status
         stamp = _ts(now)
         with self.atomic():
@@ -253,8 +260,8 @@ class Storage:
                 """
                 INSERT INTO applications
                     (company, role, company_key, role_key, url, source, applied_on, status,
-                     follow_up_on, tags, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     follow_up_on, follow_up_auto, tags, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     new.company,
@@ -266,6 +273,7 @@ class Storage:
                     _iso(new.applied_on),
                     status.value,
                     _iso(new.follow_up_on),
+                    int(follow_up_auto and new.follow_up_on is not None),
                     json.dumps(new.tags, ensure_ascii=False),
                     stamp,
                     stamp,
@@ -299,8 +307,43 @@ class Storage:
             )
             return self.get(app_id)
 
-    def set_follow_up(self, app_id: int, on: date | None, *, now: datetime) -> Application:
-        return self._update(app_id, "follow_up_on = ?", (_iso(on),), now)
+    def undo_last_change(
+        self, app_id: int, *, clear_applied_on: bool, now: datetime
+    ) -> StatusChange:
+        """Delete the latest status change and put the application back in its old status.
+
+        Returns the deleted change. The caller decides whether undoing is allowed.
+        """
+        with self.atomic():
+            last = self._conn.execute(
+                "SELECT * FROM status_history WHERE application_id = ?"
+                " ORDER BY changed_at DESC, id DESC LIMIT 1",
+                (app_id,),
+            ).fetchone()
+            if last is None:
+                raise NotFoundError(f"application {app_id} not found")
+            change = _to_status_change(last)
+            if change.from_status is None:
+                raise ValueError("the creation entry cannot be undone")
+            self._conn.execute("DELETE FROM status_history WHERE id = ?", (last["id"],))
+            self._conn.execute(
+                "UPDATE applications SET status = ?,"
+                " applied_on = CASE WHEN ? THEN NULL ELSE applied_on END,"
+                " updated_at = ? WHERE id = ?",
+                (change.from_status.value, int(clear_applied_on), _ts(now), app_id),
+            )
+            return change
+
+    def set_follow_up(
+        self, app_id: int, on: date | None, *, now: datetime, auto: bool = False
+    ) -> Application:
+        """Set or clear the follow-up date. ``auto`` marks a date planned by the program."""
+        return self._update(
+            app_id,
+            "follow_up_on = ?, follow_up_auto = ?",
+            (_iso(on), int(auto and on is not None)),
+            now,
+        )
 
     def set_posting_status(
         self, app_id: int, posting_status: PostingStatus, *, checked_on: date, now: datetime

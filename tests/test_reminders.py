@@ -63,10 +63,32 @@ def test_moving_forward_moves_the_follow_up(service: TrackerService, clock: Fake
     assert updated.follow_up_on == date(2026, 12, 27)
 
 
-def test_a_later_planned_follow_up_is_kept(service: TrackerService) -> None:
+@pytest.mark.parametrize("by_hand", [date(2027, 1, 15), date(2026, 12, 19)])
+def test_a_follow_up_set_by_hand_is_never_moved(service: TrackerService, by_hand: date) -> None:
+    # Later or earlier than the automatic date: "call them tomorrow" must survive too.
     app = add(service, applied_on=date(2026, 12, 15))
-    service.set_follow_up(app.id, date(2027, 1, 15))
-    assert service.change_status(app.id, Status.SCREENING).follow_up_on == date(2027, 1, 15)
+    service.set_follow_up(app.id, by_hand)
+    moved = service.change_status(app.id, Status.SCREENING)
+    assert (moved.follow_up_on, moved.follow_up_auto) == (by_hand, False)
+    assert service.change_status(app.id, Status.INTERVIEW).follow_up_on == by_hand
+
+
+def test_a_follow_up_given_when_adding_counts_as_set_by_hand(service: TrackerService) -> None:
+    app = add(service, applied_on=date(2026, 12, 15), follow_up_on=date(2026, 12, 19))
+    assert not app.follow_up_auto
+    assert service.change_status(app.id, Status.SCREENING).follow_up_on == date(2026, 12, 19)
+
+
+def test_automatic_dates_are_marked(service: TrackerService) -> None:
+    app = add(service, applied_on=date(2026, 12, 15))
+    assert app.follow_up_auto
+    assert service.set_follow_up(app.id, None).follow_up_auto is False
+
+
+def test_clearing_by_hand_lets_the_next_change_plan_again(service: TrackerService) -> None:
+    app = add(service, applied_on=date(2026, 12, 15))
+    service.set_follow_up(app.id, None)
+    assert service.change_status(app.id, Status.SCREENING).follow_up_on == date(2026, 12, 25)
 
 
 @pytest.mark.parametrize("status", [Status.GHOSTED, Status.REJECTED, Status.WITHDRAWN])

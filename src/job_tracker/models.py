@@ -32,10 +32,39 @@ TERMINAL_STATUSES = frozenset({Status.REJECTED, Status.WITHDRAWN})
 OPEN_STATUSES = frozenset(set(Status) - TERMINAL_STATUSES)
 # Statuses that prove the company reacted to the application.
 RESPONDED_STATUSES = frozenset({Status.SCREENING, Status.INTERVIEW, Status.OFFER, Status.REJECTED})
-# Statuses that only make sense for an application that was actually sent.
-SENT_ONLY_STATUSES = frozenset({Status.REJECTED, Status.GHOSTED})
 # Statuses that do not imply the application was sent.
 UNSENT_STATUSES = frozenset({Status.WISHLIST, Status.WITHDRAWN})
+
+# The only status changes allowed: forward through the process, or out of it. A wrong change
+# is undone (undo_status_change), never "fixed" by moving backwards, so that the history
+# stays a true record of what happened and when.
+TRANSITIONS: dict[Status, frozenset[Status]] = {
+    Status.WISHLIST: frozenset(
+        {Status.APPLIED, Status.SCREENING, Status.INTERVIEW, Status.OFFER, Status.WITHDRAWN}
+    ),
+    Status.APPLIED: frozenset(
+        {
+            Status.SCREENING,
+            Status.INTERVIEW,
+            Status.OFFER,
+            Status.REJECTED,
+            Status.GHOSTED,
+            Status.WITHDRAWN,
+        }
+    ),
+    Status.SCREENING: frozenset(
+        {Status.INTERVIEW, Status.OFFER, Status.REJECTED, Status.GHOSTED, Status.WITHDRAWN}
+    ),
+    Status.INTERVIEW: frozenset({Status.OFFER, Status.REJECTED, Status.GHOSTED, Status.WITHDRAWN}),
+    # An offer ends rejected (taken back) or withdrawn (declined).
+    Status.OFFER: frozenset({Status.REJECTED, Status.WITHDRAWN}),
+    # A late reply brings a ghosted application back into the process.
+    Status.GHOSTED: frozenset(
+        {Status.SCREENING, Status.INTERVIEW, Status.OFFER, Status.REJECTED, Status.WITHDRAWN}
+    ),
+    Status.REJECTED: frozenset(),
+    Status.WITHDRAWN: frozenset(),
+}
 
 MAX_TAGS = 20
 MAX_TAG_LENGTH = 40
@@ -133,6 +162,11 @@ class Application(BaseModel):
     posting_status: PostingStatus
     last_checked: date | None
     follow_up_on: date | None
+    follow_up_auto: bool = Field(
+        default=False,
+        description="True when the follow-up date was planned automatically. A date set by "
+        "hand is never moved automatically.",
+    )
     tags: list[str]
     created_at: datetime
     updated_at: datetime
