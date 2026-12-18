@@ -51,7 +51,8 @@ def clean_url(raw: str) -> str:
     - only http(s) URLs are accepted
     - host is lower-cased and a leading ``www.`` is removed
     - credentials, fragments and trailing slashes are dropped
-    - tracking parameters are removed; LinkedIn job pages lose the whole query string
+    - tracking parameters are removed and the rest sorted, so the same posting linked with
+      its parameters in another order is recognized; LinkedIn job pages lose the whole query
     """
     raw = raw.strip()
     try:
@@ -72,9 +73,9 @@ def clean_url(raw: str) -> str:
     if _host_matches(host, "linkedin.com") and path.startswith("/jobs/view/"):
         query = ""
     else:
-        kept = [
+        kept = sorted(
             (k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if not _is_tracking(k)
-        ]
+        )
         query = urlencode(kept)
 
     return urlunsplit((scheme, netloc, path, query, ""))

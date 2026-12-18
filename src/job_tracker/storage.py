@@ -12,7 +12,7 @@ import contextlib
 import json
 import sqlite3
 import threading
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -28,9 +28,23 @@ from .models import (
     norm_key,
 )
 from .statuses import Status
-from .urls import detect_source
+from .urls import clean_url, detect_source
 
-_MIGRATIONS: tuple[str, ...] = (
+
+def _reclean_urls(conn: sqlite3.Connection) -> None:
+    """Store every URL in its current canonical form (query parameters are now sorted)."""
+    rows = conn.execute("SELECT id, url FROM applications WHERE url IS NOT NULL").fetchall()
+    for app_id, url in rows:
+        try:
+            cleaned = clean_url(url)
+        except ValueError:
+            continue  # stored before validation existed: leave it as it is
+        if cleaned != url:
+            conn.execute("UPDATE applications SET url = ? WHERE id = ?", (cleaned, app_id))
+
+
+# Each migration is SQL, or a function for changes SQL cannot express.
+_MIGRATIONS: tuple[str | Callable[[sqlite3.Connection], None], ...] = (
     # 1: initial schema
     """
     CREATE TABLE applications (
@@ -93,6 +107,8 @@ _MIGRATIONS: tuple[str, ...] = (
     """
     ALTER TABLE applications ADD COLUMN follow_up_auto INTEGER NOT NULL DEFAULT 0;
     """,
+    # 4: URLs with query parameters in canonical (sorted) order
+    _reclean_urls,
 )
 
 SCHEMA_VERSION = len(_MIGRATIONS)
@@ -100,6 +116,20 @@ SCHEMA_VERSION = len(_MIGRATIONS)
 
 class SchemaTooNewError(RuntimeError):
     """The database was written by a newer version of job-tracker."""
+
+
+def _create_private(db: Path) -> None:
+    """Create the database's folder and file readable by the owner only, if they are new.
+
+    The notes and the list of applications are personal. On POSIX, the default umask would
+    leave them readable by every user of the machine. Existing files keep their permissions;
+    on Windows the user profile is already private and the modes have no effect.
+    """
+    if not db.parent.exists():
+        db.parent.mkdir(mode=0o700, parents=True)
+    if not db.exists():
+        with contextlib.suppress(FileExistsError):  # another process created it first
+            db.touch(mode=0o600, exist_ok=False)
 
 
 def _ts(moment: datetime) -> str:
@@ -157,19 +187,23 @@ class Storage:
         target = str(path)
         if target != ":memory:":
             resolved = Path(path).expanduser()
-            resolved.parent.mkdir(parents=True, exist_ok=True)
+            _create_private(resolved)
             target = str(resolved)
         # isolation_level=None: transactions are opened explicitly by atomic().
         self._conn = sqlite3.connect(
             target, timeout=busy_timeout, check_same_thread=False, isolation_level=None
         )
-        self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA foreign_keys = ON")
-        self._lock = threading.RLock()
-        self._depth = 0  # nesting level of atomic() blocks
-        if target != ":memory:":
-            self._enable_wal()
-        self._migrate()
+        try:
+            self._conn.row_factory = sqlite3.Row
+            self._conn.execute("PRAGMA foreign_keys = ON")
+            self._lock = threading.RLock()
+            self._depth = 0  # nesting level of atomic() blocks
+            if target != ":memory:":
+                self._enable_wal()
+            self._migrate()
+        except BaseException:
+            self._conn.close()  # do not leave the file open behind a failed constructor
+            raise
 
     # -- lifecycle -----------------------------------------------------------------------
 
@@ -234,12 +268,23 @@ class Storage:
                 )
             for version in range(current + 1, SCHEMA_VERSION + 1):
                 # The schema change and the version bump commit together or not at all.
-                script = (
-                    f"BEGIN IMMEDIATE;\n{_MIGRATIONS[version - 1]}\n"
-                    f"PRAGMA user_version = {version};\nCOMMIT;"
-                )
+                migration = _MIGRATIONS[version - 1]
                 try:
-                    self._conn.executescript(script)
+                    if isinstance(migration, str):
+                        # executescript commits any open transaction, so the script carries
+                        # its own BEGIN and COMMIT.
+                        self._conn.executescript(
+                            f"BEGIN IMMEDIATE;\n{migration}\n"
+                            f"PRAGMA user_version = {version};\nCOMMIT;"
+                        )
+                    else:
+                        self._conn.execute("BEGIN IMMEDIATE")
+                        if self._user_version() >= version:
+                            self._conn.execute("ROLLBACK")
+                            continue  # another process applied it while we waited
+                        migration(self._conn)
+                        self._conn.execute(f"PRAGMA user_version = {version}")
+                        self._conn.execute("COMMIT")
                 except sqlite3.Error:
                     if self._conn.in_transaction:
                         self._conn.execute("ROLLBACK")

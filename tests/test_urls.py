@@ -82,3 +82,8 @@ def test_clean_url_rejects_non_http_urls(raw: str) -> None:
 )
 def test_detect_source(url: str, expected: str) -> None:
     assert detect_source(url) == expected
+
+
+def test_query_parameters_are_sorted_so_reordered_links_match() -> None:
+    a = clean_url("https://x.com/job?team=2&id=1&utm_source=mail")
+    assert a == clean_url("https://x.com/job?id=1&team=2") == "https://x.com/job?id=1&team=2"

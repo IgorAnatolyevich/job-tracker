@@ -55,6 +55,8 @@ from .storage import Storage
 Clock = Callable[[], datetime]
 
 MAX_SEARCH_LIMIT = 500
+# One import is one transaction holding the write lock; keep it short.
+MAX_IMPORT_ITEMS = 500
 
 
 def local_now() -> datetime:
@@ -141,6 +143,10 @@ class TrackerService:
         The batch is one transaction: an unexpected error stores nothing at all, so the
         caller never has to guess which entries made it in.
         """
+        if len(items) > MAX_IMPORT_ITEMS:
+            raise InvalidInputError(
+                f"at most {MAX_IMPORT_ITEMS} applications per call; split the list"
+            )
         result = ImportResult()
         with self._storage.atomic():
             for index, raw in enumerate(items):

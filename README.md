@@ -39,7 +39,7 @@ Add it to an MCP client. For Claude Desktop, open *Settings → Developer → Ed
 ```
 
 The database lives in `~/.job-tracker/tracker.db`. Set `JOB_TRACKER_DB` to use another file
-(`~` is expanded).
+(`~` is expanded). A new database and its folder are created readable by you only.
 
 ## Tools
 
@@ -88,11 +88,12 @@ not say when the reply came.
   "yo" and "ye" count as one). The same posting URL under another name is a duplicate too.
   Duplicates are refused unless `allow_duplicate` is set.
 - Job links are cleaned on the way in: tracking parameters are removed, LinkedIn links are reduced
-  to the posting itself, identifying parameters such as Greenhouse's `gh_jid` are kept.
+  to the posting itself, identifying parameters such as Greenhouse's `gh_jid` are kept and put
+  in a fixed order, so the same link with its parameters reordered is still a duplicate.
 - The response rate is replies / sent applications. An application counts as answered if it
   *ever* reached screening, interview, offer or rejection, even if it later went quiet.
-- Bulk import skips invalid entries and duplicates with a reason; if anything unexpected fails,
-  nothing from the batch is stored.
+- Bulk import takes up to 500 entries per call. It skips invalid entries and duplicates with a
+  reason; if anything unexpected fails, nothing from the batch is stored.
 
 ## Design
 

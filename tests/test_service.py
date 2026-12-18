@@ -579,3 +579,17 @@ def test_counts_include_replies_even_after_the_status_moved_on(service: TrackerS
     assert stats.total.response_rate == 0.5
     assert stats.by_status == {"applied": 4, "screening": 1, "rejected": 3, "ghosted": 2}
     assert stats.wishlist == 1
+
+
+def test_bulk_import_has_a_size_limit(service: TrackerService) -> None:
+    with pytest.raises(InvalidInputError, match="at most 500"):
+        service.add_applications([{"company": f"C{i}", "role": "R"} for i in range(501)])
+    assert service.search() == []
+
+
+def test_the_same_posting_with_parameters_reordered_is_a_duplicate(
+    service: TrackerService,
+) -> None:
+    add(service, "Acme", url="https://x.com/job?id=1&team=2")
+    with pytest.raises(DuplicateApplicationError, match="already tracked"):
+        add(service, "Other", "Other role", url="https://x.com/job?team=2&id=1")

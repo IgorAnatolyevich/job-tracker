@@ -1,4 +1,6 @@
+import os
 import sqlite3
+import stat
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -316,3 +318,37 @@ def test_undoing_the_creation_entry_is_refused(storage: Storage) -> None:
     storage.add(NewApplication(company="A", role="B", applied_on=date(2026, 12, 1)), now=NOW)
     with pytest.raises(ValueError, match="creation entry"):
         storage.undo_last_change(1, clear_applied_on=False, now=NOW)
+
+
+def test_migration_4_puts_stored_url_parameters_in_order(tmp_path: Path) -> None:
+    db = tmp_path / "tracker.db"
+    _version_1_database(db)
+    with sqlite3.connect(db) as raw:
+        raw.execute("UPDATE applications SET url = 'https://x.com/job?team=2&id=1' WHERE id = 1")
+        raw.execute("UPDATE applications SET url = 'not a url' WHERE id = 3")
+    with Storage(db) as store:
+        assert store.get(1).url == "https://x.com/job?id=1&team=2"
+        assert store.get(3).url == "not a url"  # left alone, not lost
+        assert store.find_by_url("https://x.com/job?id=1&team=2") == [store.get(1)]
+
+
+def test_a_failed_migration_closes_the_connection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(conn: sqlite3.Connection) -> None:
+        raise sqlite3.OperationalError("boom")
+
+    db = tmp_path / "tracker.db"
+    monkeypatch.setattr(storage_module, "_MIGRATIONS", (*storage_module._MIGRATIONS, broken))
+    monkeypatch.setattr(storage_module, "SCHEMA_VERSION", len(storage_module._MIGRATIONS))
+    with pytest.raises(sqlite3.OperationalError, match="boom"):
+        Storage(db)
+    db.unlink()  # on Windows this fails while a connection still holds the file
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
+def test_a_new_database_is_private(tmp_path: Path) -> None:
+    db = tmp_path / "private" / "tracker.db"
+    Storage(db).close()
+    assert stat.S_IMODE(db.parent.stat().st_mode) == 0o700
+    assert stat.S_IMODE(db.stat().st_mode) == 0o600
