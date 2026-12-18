@@ -107,12 +107,29 @@ def test_bulk_import_reports_what_was_skipped_and_why(server: MCPServer) -> None
     assert "not a valid http" in reasons[3]
 
 
+def test_bulk_import_parses_allow_duplicate_and_accepts_null_tags(server: MCPServer) -> None:
+    call(server, "add_application", company="Acme", role="Dev")
+    result = call(
+        server,
+        "add_applications",
+        items=[
+            {"company": "Acme", "role": "Dev", "allow_duplicate": "false"},
+            {"company": "Other", "role": "Dev", "tags": None},
+        ],
+    )
+    assert result["created_count"] == 1
+    assert result["created"][0]["company"] == "Other"
+    assert "already tracked" in result["skipped"][0]["reason"]
+
+
 @pytest.mark.parametrize(
     ("tool", "arguments", "message"),
     [
         ("update_status", {"application_id": 99, "status": "rejected"}, "not found"),
         ("add_application", {"company": "", "role": "Dev"}, "company"),
         ("add_note", {"application_id": 99, "text": "hi"}, "not found"),
+        ("list_applications", {"limit": 0}, "limit"),
+        ("stale_applications", {"days": 0}, "days"),
     ],
 )
 def test_expected_failures_reach_the_client_with_a_readable_message(

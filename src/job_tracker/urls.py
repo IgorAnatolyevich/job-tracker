@@ -54,13 +54,19 @@ def clean_url(raw: str) -> str:
     - tracking parameters are removed; LinkedIn job pages lose the whole query string
     """
     raw = raw.strip()
-    parts = urlsplit(raw)
+    try:
+        parts = urlsplit(raw)
+        port = parts.port
+    except ValueError:  # e.g. a non-numeric port or a broken IPv6 literal
+        raise ValueError(f"not a valid http(s) URL: {raw!r}") from None
     scheme = parts.scheme.lower()
     host = (parts.hostname or "").lower().removeprefix("www.")
     if scheme not in {"http", "https"} or not host:
         raise ValueError(f"not a valid http(s) URL: {raw!r}")
 
-    netloc = f"{host}:{parts.port}" if parts.port else host
+    if ":" in host:  # IPv6 literals keep their brackets
+        host = f"[{host}]"
+    netloc = f"{host}:{port}" if port else host
     path = parts.path.rstrip("/")
 
     if _host_matches(host, "linkedin.com") and path.startswith("/jobs/view/"):

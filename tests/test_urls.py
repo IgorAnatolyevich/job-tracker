@@ -31,6 +31,8 @@ LINKEDIN_NOISY = (
         ("  HTTPS://Example.COM/Jobs/1/#apply ", "https://example.com/Jobs/1"),
         ("https://user:secret@example.com/a", "https://example.com/a"),
         ("https://example.com:8443/a?page=2", "https://example.com:8443/a?page=2"),
+        ("http://[::1]:8080/job/", "http://[::1]:8080/job"),
+        ("http://[2001:DB8::1]/job", "http://[2001:db8::1]/job"),
     ],
 )
 def test_clean_url(raw: str, expected: str) -> None:
@@ -49,7 +51,16 @@ def test_same_posting_with_different_noise_cleans_to_the_same_url() -> None:
 
 
 @pytest.mark.parametrize(
-    "raw", ["", "not a url", "ftp://example.com/x", "https://", "//example.com"]
+    "raw",
+    [
+        "",
+        "not a url",
+        "ftp://example.com/x",
+        "https://",
+        "//example.com",
+        "https://example.com:abc/x",
+        "http://[::1/x",
+    ],
 )
 def test_clean_url_rejects_non_http_urls(raw: str) -> None:
     with pytest.raises(ValueError, match="not a valid http"):

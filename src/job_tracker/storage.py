@@ -2,8 +2,13 @@
 
 All timestamps are stored as UTC ISO-8601 strings with second precision, so they sort
 correctly as text. Callers always pass timezone-aware datetimes.
+
+Concurrency: one connection per Storage, guarded by a re-entrant lock (the MCP SDK calls sync
+tools from worker threads). Writes run in ``BEGIN IMMEDIATE`` transactions, which also
+serialize them against other processes using the same file, e.g. two MCP clients.
 """
 
+import contextlib
 import json
 import sqlite3
 import threading
@@ -65,9 +70,33 @@ _MIGRATIONS: tuple[str, ...] = (
     );
     CREATE INDEX idx_status_history_application ON status_history(application_id);
     """,
+    # 2: applied_on means "was actually sent"; URL lookup; 'ё' folds to 'е' in keys and tags
+    """
+    CREATE INDEX idx_applications_url ON applications(url);
+
+    UPDATE applications
+       SET company_key = replace(company_key, 'ё', 'е'),
+           role_key    = replace(role_key, 'ё', 'е'),
+           tags        = replace(tags, 'ё', 'е');
+
+    -- wishlist entries that were withdrawn were never sent
+    UPDATE applications SET applied_on = NULL
+     WHERE status = 'withdrawn'
+       AND EXISTS (SELECT 1 FROM status_history h
+                    WHERE h.application_id = applications.id
+                      AND h.from_status = 'wishlist' AND h.to_status = 'withdrawn');
+
+    -- entries created past the wishlist without a date were sent when they were recorded
+    UPDATE applications SET applied_on = substr(created_at, 1, 10)
+     WHERE applied_on IS NULL AND status NOT IN ('wishlist', 'withdrawn');
+    """,
 )
 
 SCHEMA_VERSION = len(_MIGRATIONS)
+
+
+class SchemaTooNewError(RuntimeError):
+    """The database was written by a newer version of job-tracker."""
 
 
 def _ts(moment: datetime) -> str:
@@ -111,14 +140,22 @@ def _to_application(row: sqlite3.Row) -> Application:
 
 
 class Storage:
-    def __init__(self, path: str | Path = ":memory:") -> None:
-        if str(path) != ":memory:":
-            Path(path).expanduser().parent.mkdir(parents=True, exist_ok=True)
-        # The MCP server may call us from worker threads, so access is serialized by a lock.
-        self._conn = sqlite3.connect(str(path), check_same_thread=False)
+    def __init__(self, path: str | Path = ":memory:", *, busy_timeout: float = 10.0) -> None:
+        target = str(path)
+        if target != ":memory:":
+            resolved = Path(path).expanduser()
+            resolved.parent.mkdir(parents=True, exist_ok=True)
+            target = str(resolved)
+        # isolation_level=None: transactions are opened explicitly by atomic().
+        self._conn = sqlite3.connect(
+            target, timeout=busy_timeout, check_same_thread=False, isolation_level=None
+        )
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._lock = threading.RLock()
+        self._depth = 0  # nesting level of atomic() blocks
+        if target != ":memory:":
+            self._enable_wal()
         self._migrate()
 
     # -- lifecycle -----------------------------------------------------------------------
@@ -133,25 +170,77 @@ class Storage:
     def __exit__(self, *exc_info: object) -> None:
         self.close()
 
+    def _enable_wal(self) -> None:
+        # WAL lets readers in one process work while another process writes. If another
+        # connection holds the file the switch fails; keep the current journal mode then.
+        with contextlib.suppress(sqlite3.OperationalError):
+            self._conn.execute("PRAGMA journal_mode = WAL")
+
     @contextmanager
-    def _tx(self) -> Iterator[sqlite3.Connection]:
-        with self._lock, self._conn:  # commits on success, rolls back on error
-            yield self._conn
+    def atomic(self) -> Iterator[None]:
+        """Run the block as one write transaction.
+
+        The outermost block takes the database write lock up front (``BEGIN IMMEDIATE``), so a
+        read-check-write sequence inside it cannot interleave with another thread or process.
+        Nested blocks become savepoints: an error caught inside the outer block undoes only
+        the nested block's writes.
+        """
+        with self._lock:
+            outermost = self._depth == 0
+            savepoint = f"sp{self._depth}"
+            self._conn.execute("BEGIN IMMEDIATE" if outermost else f"SAVEPOINT {savepoint}")
+            self._depth += 1
+            try:
+                yield
+            except BaseException:
+                self._depth -= 1
+                if outermost:
+                    self._conn.execute("ROLLBACK")
+                else:
+                    self._conn.execute(f"ROLLBACK TO {savepoint}")
+                    self._conn.execute(f"RELEASE {savepoint}")
+                raise
+            self._depth -= 1
+            try:
+                self._conn.execute("COMMIT" if outermost else f"RELEASE {savepoint}")
+            except BaseException:
+                if outermost and self._conn.in_transaction:
+                    self._conn.execute("ROLLBACK")
+                raise
+
+    def _user_version(self) -> int:
+        return int(self._conn.execute("PRAGMA user_version").fetchone()[0])
 
     def _migrate(self) -> None:
         with self._lock:
-            current = self._conn.execute("PRAGMA user_version").fetchone()[0]
-            for version, script in enumerate(_MIGRATIONS[current:], start=current + 1):
-                self._conn.executescript(script)
-                self._conn.execute(f"PRAGMA user_version = {version}")
+            current = self._user_version()
+            if current > SCHEMA_VERSION:
+                raise SchemaTooNewError(
+                    f"database schema version {current} is newer than this program supports "
+                    f"({SCHEMA_VERSION}); upgrade job-tracker"
+                )
+            for version in range(current + 1, SCHEMA_VERSION + 1):
+                # The schema change and the version bump commit together or not at all.
+                script = (
+                    f"BEGIN IMMEDIATE;\n{_MIGRATIONS[version - 1]}\n"
+                    f"PRAGMA user_version = {version};\nCOMMIT;"
+                )
+                try:
+                    self._conn.executescript(script)
+                except sqlite3.Error:
+                    if self._conn.in_transaction:
+                        self._conn.execute("ROLLBACK")
+                    if self._user_version() >= version:
+                        continue  # another process applied this migration first
+                    raise
 
     # -- writes --------------------------------------------------------------------------
 
     def add(self, new: NewApplication, *, now: datetime) -> Application:
-        assert new.status is not None  # always set by NewApplication validation
+        status = new.resolved_status
         stamp = _ts(now)
-        with self._tx() as conn:
-            cursor = conn.execute(
+        with self.atomic():
+            cursor = self._conn.execute(
                 """
                 INSERT INTO applications
                     (company, role, company_key, role_key, url, source, applied_on, status,
@@ -166,7 +255,7 @@ class Storage:
                     new.url,
                     detect_source(new.url) if new.url else None,
                     _iso(new.applied_on),
-                    new.status.value,
+                    status.value,
                     _iso(new.follow_up_on),
                     json.dumps(new.tags, ensure_ascii=False),
                     stamp,
@@ -174,69 +263,73 @@ class Storage:
                 ),
             )
             app_id = cursor.lastrowid
-            assert app_id is not None
-            conn.execute(
+            if app_id is None:
+                raise RuntimeError("SQLite did not return the new row id")
+            self._conn.execute(
                 "INSERT INTO status_history (application_id, changed_at, from_status, to_status)"
                 " VALUES (?, ?, NULL, ?)",
-                (app_id, stamp, new.status.value),
+                (app_id, stamp, status.value),
             )
-        return self.get(app_id)
+            return self.get(app_id)
 
     def set_status(
         self, app_id: int, status: Status, *, now: datetime, applied_on: date | None = None
     ) -> Application:
-        current = self.get(app_id)
         stamp = _ts(now)
-        with self._tx() as conn:
-            conn.execute(
+        with self.atomic():
+            current = self.get(app_id)
+            self._conn.execute(
                 "UPDATE applications SET status = ?, applied_on = COALESCE(?, applied_on),"
                 " updated_at = ? WHERE id = ?",
                 (status.value, _iso(applied_on), stamp, app_id),
             )
-            conn.execute(
+            self._conn.execute(
                 "INSERT INTO status_history (application_id, changed_at, from_status, to_status)"
                 " VALUES (?, ?, ?, ?)",
                 (app_id, stamp, current.status.value, status.value),
             )
-        return self.get(app_id)
+            return self.get(app_id)
 
     def set_follow_up(self, app_id: int, on: date | None, *, now: datetime) -> Application:
-        self._update(app_id, "follow_up_on = ?", (_iso(on),), now)
-        return self.get(app_id)
+        return self._update(app_id, "follow_up_on = ?", (_iso(on),), now)
 
     def set_posting_status(
         self, app_id: int, posting_status: PostingStatus, *, checked_on: date, now: datetime
     ) -> Application:
-        self._update(
+        return self._update(
             app_id,
             "posting_status = ?, last_checked = ?",
             (posting_status.value, checked_on.isoformat()),
             now,
         )
-        return self.get(app_id)
 
     def add_note(self, app_id: int, text: str, *, now: datetime) -> Note:
-        self.get(app_id)  # raises NotFoundError for unknown ids
         stamp = _ts(now)
-        with self._tx() as conn:
-            cursor = conn.execute(
+        with self.atomic():
+            self.get(app_id)  # raises NotFoundError for unknown ids
+            cursor = self._conn.execute(
                 "INSERT INTO notes (application_id, created_at, text) VALUES (?, ?, ?)",
                 (app_id, stamp, text),
             )
             note_id = cursor.lastrowid
-        assert note_id is not None
+        if note_id is None:
+            raise RuntimeError("SQLite did not return the new row id")
         return Note(
             id=note_id, application_id=app_id, created_at=datetime.fromisoformat(stamp), text=text
         )
 
-    def _update(self, app_id: int, assignment: str, params: tuple, now: datetime) -> None:
-        with self._tx() as conn:
-            cursor = conn.execute(
+    def _update(
+        self, app_id: int, assignment: str, params: tuple[object, ...], now: datetime
+    ) -> Application:
+        stamp = _ts(now)
+        with self.atomic():
+            cursor = self._conn.execute(
                 f"UPDATE applications SET {assignment}, updated_at = ? WHERE id = ?",  # noqa: S608
-                (*params, _ts(now), app_id),
+                (*params, stamp, app_id),
             )
             if cursor.rowcount == 0:
                 raise NotFoundError(f"application {app_id} not found")
+            return self.get(app_id)
 
     # -- reads ---------------------------------------------------------------------------
 
@@ -257,6 +350,14 @@ class Storage:
             ).fetchall()
         return [_to_application(row) for row in rows]
 
+    def find_by_url(self, url: str) -> list[Application]:
+        """Applications with exactly this (already cleaned) URL."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM applications WHERE url = ? ORDER BY id", (url,)
+            ).fetchall()
+        return [_to_application(row) for row in rows]
+
     def search(
         self,
         *,
@@ -267,8 +368,9 @@ class Storage:
         applied_from: date | None = None,
         applied_to: date | None = None,
         follow_up_on_or_before: date | None = None,
-        limit: int = 100,
+        limit: int | None = 100,
     ) -> list[Application]:
+        """Filtered applications. ``limit=None`` returns every match."""
         if statuses is not None and not statuses:
             return []
         clauses: list[str] = []
@@ -303,7 +405,7 @@ class Storage:
         )
         sql = f"SELECT * FROM applications {where} {order} LIMIT ?"  # noqa: S608
         with self._lock:
-            rows = self._conn.execute(sql, (*params, max(1, limit))).fetchall()
+            rows = self._conn.execute(sql, (*params, -1 if limit is None else limit)).fetchall()
         return [_to_application(row) for row in rows]
 
     def stale(
@@ -357,7 +459,10 @@ class Storage:
         ]
 
     def funnel_counts(self) -> tuple[dict[str, int], int, int]:
-        """Return (count per current status, applied total, applications that got a reply)."""
+        """Return (count per current status, sent applications, applications that got a reply).
+
+        An application counts as sent when it has an application date.
+        """
         responded_values = [s.value for s in RESPONDED_STATUSES]
         with self._lock:
             by_status = {
@@ -367,11 +472,13 @@ class Storage:
                 )
             }
             applied = self._conn.execute(
-                "SELECT COUNT(*) FROM applications WHERE status != ?", (Status.WISHLIST.value,)
+                "SELECT COUNT(*) FROM applications WHERE applied_on IS NOT NULL"
             ).fetchone()[0]
             responded = self._conn.execute(
-                "SELECT COUNT(DISTINCT application_id) FROM status_history"
-                f" WHERE to_status IN ({_placeholders(len(responded_values))})",  # noqa: S608
+                "SELECT COUNT(DISTINCT h.application_id) FROM status_history h"  # noqa: S608
+                " JOIN applications a ON a.id = h.application_id"
+                " WHERE a.applied_on IS NOT NULL"
+                f" AND h.to_status IN ({_placeholders(len(responded_values))})",
                 responded_values,
             ).fetchone()[0]
         return by_status, applied, responded

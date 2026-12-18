@@ -14,6 +14,7 @@ job-tracker-mcp = "job_tracker.server:main"
 
 [dependency-groups]
 dev = [
+    "mypy>=1.13",
     "pytest>=8",
     "ruff>=0.8",
 ]
@@ -34,4 +35,13 @@ line-length = 100
 target-version = "py313"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM"]
+select = ["E", "F", "I", "UP", "B", "SIM", "S", "RUF"]
+allowed-confusables = ["е"]  # Cyrillic 'е' on purpose: 'ё' is folded into it
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]  # pytest uses plain asserts
+
+[tool.mypy]
+strict = true
+files = ["src"]
+plugins = ["pydantic.mypy"]

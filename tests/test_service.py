@@ -1,10 +1,20 @@
+import contextlib
+import sqlite3
+import threading
 from datetime import date
 
 import pytest
 
-from job_tracker.errors import DuplicateApplicationError, InvalidTransitionError, NotFoundError
+from job_tracker.errors import (
+    DuplicateApplicationError,
+    InvalidInputError,
+    InvalidTransitionError,
+    NotAllowedError,
+    NotFoundError,
+)
 from job_tracker.models import NewApplication, PostingStatus, Status
 from job_tracker.service import TrackerService
+from job_tracker.storage import Storage
 
 from .conftest import FakeClock
 
@@ -38,6 +48,82 @@ def test_duplicate_can_be_forced(service: TrackerService) -> None:
         NewApplication(company="Acme", role="Java Dev"), allow_duplicate=True
     )
     assert again.id == 2
+
+
+def test_same_posting_url_is_refused_even_under_another_name(service: TrackerService) -> None:
+    add(service, "Acme", "Java Dev", url="https://www.linkedin.com/jobs/view/1/?trk=feed")
+    with pytest.raises(DuplicateApplicationError, match="this posting"):
+        add(service, "ACME Inc", "Java Developer", url="https://linkedin.com/jobs/view/1")
+    forced = service.add_application(
+        NewApplication(
+            company="ACME Inc", role="Java Developer", url="https://linkedin.com/jobs/view/1"
+        ),
+        allow_duplicate=True,
+    )
+    assert forced.id == 2
+
+
+def test_an_entry_past_the_wishlist_without_a_date_is_dated_today(
+    service: TrackerService,
+) -> None:
+    assert add(service, "A", status=Status.APPLIED).applied_on == date(2026, 12, 18)
+    assert add(service, "B", status=Status.INTERVIEW).applied_on == date(2026, 12, 18)
+    assert add(service, "C", status=Status.WITHDRAWN).applied_on is None
+    assert add(service, "D").applied_on is None  # wishlist
+
+
+# -- bulk import -------------------------------------------------------------------------
+
+
+def test_bulk_import_skips_bad_items_and_duplicates_inside_the_batch(
+    service: TrackerService,
+) -> None:
+    result = service.add_applications(
+        [
+            {"company": "Acme", "role": "Dev"},
+            {"company": "acme", "role": "DEV"},  # duplicate of the first item
+            {"company": "Acme", "role": "Dev", "allow_duplicate": True},
+            {"company": "No role"},
+        ]
+    )
+    assert [a.id for a in result.created] == [1, 2]
+    assert [i for i, _ in result.skipped] == [1, 3]
+
+
+@pytest.mark.parametrize(("value", "created"), [("false", 1), (False, 1), ("true", 2), (True, 2)])
+def test_bulk_allow_duplicate_is_parsed_not_truthy(
+    service: TrackerService, value: object, created: int
+) -> None:
+    add(service, "Acme", "Dev")
+    service.add_applications([{"company": "Acme", "role": "Dev", "allow_duplicate": value}])
+    assert len(service.search()) == created
+
+
+def test_bulk_allow_duplicate_rejects_nonsense(service: TrackerService) -> None:
+    result = service.add_applications(
+        [{"company": "Acme", "role": "Dev", "allow_duplicate": "maybe"}]
+    )
+    assert result.created == []
+    assert "allow_duplicate" in result.skipped[0][1]
+
+
+def test_bulk_import_stores_nothing_when_something_unexpected_fails(
+    service: TrackerService, storage: Storage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_add = storage.add
+    calls = 0
+
+    def flaky_add(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise sqlite3.OperationalError("disk I/O error")
+        return real_add(*args, **kwargs)
+
+    monkeypatch.setattr(storage, "add", flaky_add)
+    with pytest.raises(sqlite3.OperationalError):
+        service.add_applications([{"company": "A", "role": "R"}, {"company": "B", "role": "R"}])
+    assert service.search() == []
 
 
 # -- status changes ----------------------------------------------------------------------
@@ -96,6 +182,155 @@ def test_finishing_an_application_clears_its_follow_up(service: TrackerService) 
     assert service.change_status(app.id, Status.REJECTED).follow_up_on is None
 
 
+def test_a_finished_application_cannot_get_a_follow_up(service: TrackerService) -> None:
+    app = applied(service, "Acme")
+    service.change_status(app.id, Status.REJECTED)
+    with pytest.raises(NotAllowedError, match="nothing to follow up"):
+        service.set_follow_up(app.id, date(2026, 12, 20))
+    assert service.set_follow_up(app.id, None).follow_up_on is None  # clearing is harmless
+
+
+def test_withdrawing_a_wishlist_entry_does_not_count_as_applying(
+    service: TrackerService,
+) -> None:
+    app = add(service)
+    assert service.change_status(app.id, Status.WITHDRAWN).applied_on is None
+    assert service.funnel_stats().applied == 0
+
+
+@pytest.mark.parametrize("status", [Status.REJECTED, Status.GHOSTED])
+def test_a_wishlist_entry_must_be_sent_before_it_can_be_rejected_or_ghosted(
+    service: TrackerService, status: Status
+) -> None:
+    app = add(service)
+    with pytest.raises(InvalidTransitionError, match="mark it applied first"):
+        service.change_status(app.id, status)
+
+
+def test_a_recruiter_reaching_out_moves_a_wishlist_entry_forward(service: TrackerService) -> None:
+    app = add(service)
+    updated = service.change_status(app.id, Status.SCREENING)
+    assert updated.applied_on == date(2026, 12, 18)
+    assert service.funnel_stats().responded == 1
+
+
+def test_status_change_with_its_note_is_all_or_nothing(
+    service: TrackerService, storage: Storage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = applied(service, "Acme")
+
+    def broken_note(*args, **kwargs):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(storage, "add_note", broken_note)
+    with pytest.raises(sqlite3.OperationalError):
+        service.change_status(app.id, Status.SCREENING, note="HR call")
+    assert service.get(app.id).status is Status.APPLIED
+    assert [h.to_status for h in storage.history(app.id)] == [Status.APPLIED]
+
+
+def test_concurrent_status_changes_cannot_both_win(
+    service: TrackerService, storage: Storage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two threads read 'applied' and both try to finish the application.
+
+    The barrier makes the race happen every time if the read and the write are not atomic.
+    """
+    app = applied(service, "Acme")
+    real_get = storage.get
+    barrier = threading.Barrier(2, timeout=0.5)
+
+    def slow_get(app_id: int):
+        found = real_get(app_id)
+        with contextlib.suppress(threading.BrokenBarrierError):
+            barrier.wait()
+        return found
+
+    monkeypatch.setattr(storage, "get", slow_get)
+    errors: list[Exception] = []
+
+    def change(status: Status) -> None:
+        try:
+            service.change_status(app.id, status)
+        except InvalidTransitionError as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=change, args=(s,)) for s in (Status.REJECTED, Status.OFFER)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    history = storage.history(app.id)
+    assert len(errors) == 1
+    assert len(history) == 2
+    assert history[1].from_status is Status.APPLIED
+
+
+def test_concurrent_adds_of_the_same_application_create_one(
+    service: TrackerService, storage: Storage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_find = storage.find_by_company_role
+    barrier = threading.Barrier(2, timeout=0.5)
+
+    def slow_find(company: str, role: str):
+        found = real_find(company, role)
+        with contextlib.suppress(threading.BrokenBarrierError):
+            barrier.wait()
+        return found
+
+    monkeypatch.setattr(storage, "find_by_company_role", slow_find)
+
+    def add_once() -> None:
+        with contextlib.suppress(DuplicateApplicationError):
+            add(service)
+
+    threads = [threading.Thread(target=add_once) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(service.search()) == 1
+
+
+# -- notes and arguments -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("text", ["", "   ", "x" * 5001])
+def test_empty_or_huge_notes_are_refused(service: TrackerService, text: str) -> None:
+    app = add(service)
+    with pytest.raises(InvalidInputError):
+        service.add_note(app.id, text)
+
+
+def test_a_blank_note_with_a_status_change_is_ignored(service: TrackerService) -> None:
+    app = applied(service, "Acme")
+    service.change_status(app.id, Status.SCREENING, note="  ")
+    _, notes, _ = service.details(app.id)
+    assert notes == []
+
+
+def test_notes_are_stripped(service: TrackerService) -> None:
+    app = add(service)
+    assert service.add_note(app.id, "  call back  ").text == "call back"
+
+
+@pytest.mark.parametrize(
+    ("call", "message"),
+    [
+        (lambda s: s.search(limit=0), "limit"),
+        (lambda s: s.search(limit=501), "limit"),
+        (lambda s: s.follow_ups_due(within_days=-1), "within_days"),
+        (lambda s: s.stale_applications(days=0), "days"),
+    ],
+)
+def test_out_of_range_arguments_are_refused_not_clamped(
+    service: TrackerService, call, message: str
+) -> None:
+    with pytest.raises(InvalidInputError, match=message):
+        call(service)
+
+
 def test_unknown_application_raises(service: TrackerService) -> None:
     with pytest.raises(NotFoundError):
         service.change_status(42, Status.APPLIED)
@@ -123,6 +358,13 @@ def test_overdue_follow_ups_are_included_and_finished_ones_are_not(service: Trac
     service.set_follow_up(done.id, date(2026, 12, 1))
     service.change_status(done.id, Status.WITHDRAWN)
     assert [a.company for a in service.follow_ups_due()] == ["Overdue"]
+
+
+def test_follow_ups_due_is_not_truncated(service: TrackerService) -> None:
+    for i in range(600):
+        app = add(service, f"C{i}")
+        service.set_follow_up(app.id, date(2026, 12, 1))
+    assert len(service.follow_ups_due()) == 600
 
 
 def test_a_follow_up_can_be_cleared(service: TrackerService) -> None:

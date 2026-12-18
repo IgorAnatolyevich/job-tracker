@@ -9,9 +9,9 @@ from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
-from .errors import DuplicateApplicationError, TrackerError
+from .errors import TrackerError, format_validation_error
 from .models import NewApplication, PostingStatus, Status
 from .service import TrackerService
 from .storage import Storage
@@ -26,12 +26,8 @@ To import a pasted list of applications, call add_applications once with all of 
 """
 
 
-def _dump(model: Any) -> dict[str, Any]:
+def _dump(model: BaseModel) -> dict[str, Any]:
     return model.model_dump(mode="json")
-
-
-def _format_validation(exc: ValidationError) -> str:
-    return "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
 
 
 def _tool_errors[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
@@ -47,7 +43,7 @@ def _tool_errors[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
         except TrackerError as exc:
             raise ToolError(str(exc)) from exc
         except ValidationError as exc:
-            raise ToolError(_format_validation(exc)) from exc
+            raise ToolError(format_validation_error(exc)) from exc
 
     return wrapper
 
@@ -81,7 +77,7 @@ def build_server(service: TrackerService) -> MCPServer:
             applied_on=applied_on,
             status=status,
             follow_up_on=follow_up_on,
-            tags=tags or [],
+            tags=tags,
         )
         return _dump(service.add_application(new, allow_duplicate=allow_duplicate))
 
@@ -89,28 +85,26 @@ def build_server(service: TrackerService) -> MCPServer:
     def add_applications(items: list[dict[str, Any]]) -> dict[str, Any]:
         """Add many applications at once, for example when importing a pasted list.
 
-        Each item accepts the same fields as add_application. One bad item does not stop the
-        others: the result lists what was created and what was skipped, with the reason.
+        Each item accepts the same fields as add_application. One bad item or duplicate does
+        not stop the others: the result lists what was created and what was skipped, with the
+        reason. If anything unexpected fails, nothing from the batch is stored.
         """
-        created: list[dict[str, Any]] = []
-        skipped: list[dict[str, Any]] = []
-        for index, item in enumerate(items):
-            try:
-                allow_duplicate = bool(item.get("allow_duplicate", False))
-                fields = {k: v for k, v in item.items() if k != "allow_duplicate"}
-                new = NewApplication.model_validate(fields)
-                created.append(_dump(service.add_application(new, allow_duplicate=allow_duplicate)))
-            except DuplicateApplicationError as exc:
-                skipped.append({"index": index, "reason": str(exc)})
-            except ValidationError as exc:
-                skipped.append({"index": index, "reason": _format_validation(exc)})
-        return {"created_count": len(created), "skipped": skipped, "created": created}
+        result = service.add_applications(items)
+        return {
+            "created_count": len(result.created),
+            "skipped": [{"index": i, "reason": reason} for i, reason in result.skipped],
+            "created": [_dump(app) for app in result.created],
+        }
 
     @tool
     def update_status(
         application_id: int, status: Status, note: str | None = None
     ) -> dict[str, Any]:
-        """Change an application's status, optionally recording a note about why."""
+        """Change an application's status, optionally recording a note about why.
+
+        A wishlist entry can move to applied, screening, interview, offer or withdrawn; it
+        must be applied before it can be rejected or ghosted.
+        """
         return _dump(service.change_status(application_id, status, note))
 
     @tool
@@ -136,7 +130,10 @@ def build_server(service: TrackerService) -> MCPServer:
         posting_status: PostingStatus | None = None,
         limit: int = 50,
     ) -> list[dict[str, Any]]:
-        """List applications, newest first. All filters are optional and combined with AND."""
+        """List applications, newest first, at most `limit` (1-500).
+
+        All filters are optional and combined with AND.
+        """
         found = service.search(
             status=status, company=company, tag=tag, posting_status=posting_status, limit=limit
         )
@@ -144,7 +141,10 @@ def build_server(service: TrackerService) -> MCPServer:
 
     @tool
     def set_follow_up(application_id: int, follow_up_on: date | None = None) -> dict[str, Any]:
-        """Set the date to follow up on an application; omit the date to clear it."""
+        """Set the date to follow up on an application; omit the date to clear it.
+
+        Rejected and withdrawn applications cannot get a follow-up date.
+        """
         return _dump(service.set_follow_up(application_id, follow_up_on))
 
     @tool

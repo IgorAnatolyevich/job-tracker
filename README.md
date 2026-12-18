@@ -38,14 +38,15 @@ Add it to an MCP client. For Claude Desktop, open *Settings → Developer → Ed
 }
 ```
 
-The database lives in `~/.job-tracker/tracker.db`. Set `JOB_TRACKER_DB` to use another file.
+The database lives in `~/.job-tracker/tracker.db`. Set `JOB_TRACKER_DB` to use another file
+(`~` is expanded).
 
 ## Tools
 
 | Tool | What it does |
 | --- | --- |
 | `add_application` | Add one application. Status defaults to `applied` if a date is given, else `wishlist`. |
-| `add_applications` | Bulk add, for importing a pasted list. Bad items are skipped with a reason, the rest go through. |
+| `add_applications` | Bulk add, for importing a pasted list. Bad items and duplicates are skipped with a reason, the rest go through. |
 | `update_status` | Move an application through its lifecycle, with an optional note. |
 | `add_note` | Attach a note. |
 | `get_application` | One application with its notes and status history. |
@@ -59,13 +60,20 @@ The database lives in `~/.job-tracker/tracker.db`. Set `JOB_TRACKER_DB` to use a
 
 - Statuses: `wishlist`, `applied`, `screening`, `interview`, `offer`, `rejected`, `ghosted`, `withdrawn`.
 - `rejected` and `withdrawn` are final. `ghosted` is not: companies do answer late.
-- An application cannot go back to the wishlist. Leaving the wishlist sets the application date to today.
-- Company + role identify an application (case, spacing and Cyrillic aware). Adding it twice is
-  refused unless `allow_duplicate` is set.
+  A finished application has no follow-up date: finishing clears it, and setting one is refused.
+- An application cannot go back to the wishlist. A wishlist entry must be applied before it can be
+  `rejected` or `ghosted`; withdrawing it means it was never sent.
+- An application date means the application was sent. Leaving the wishlist (except by
+  withdrawing) sets it to today, and so does adding an entry past the wishlist without a date.
+- Company + role identify an application (case, spacing and `ё`/`е` insensitive). The same
+  posting URL under another name is a duplicate too. Duplicates are refused unless
+  `allow_duplicate` is set.
 - Job links are cleaned on the way in: tracking parameters are removed, LinkedIn links are reduced
   to the posting itself, identifying parameters such as Greenhouse's `gh_jid` are kept.
-- The response rate counts an application as answered if it *ever* reached screening, interview,
-  offer or rejection, even if it later went quiet.
+- The response rate is replies / sent applications. An application counts as answered if it
+  *ever* reached screening, interview, offer or rejection, even if it later went quiet.
+- Bulk import skips invalid entries and duplicates with a reason; if anything unexpected fails,
+  nothing from the batch is stored.
 
 ## Design
 
@@ -83,8 +91,13 @@ Decisions worth knowing:
 - **UTC timestamps, local dates.** Instants are stored as UTC ISO strings (sortable as text);
   "today" for follow-ups comes from the machine's local timezone.
 - **Status history is a table, not a column.** It is what makes the funnel numbers honest.
-- **Plain `sqlite3`.** The schema is five statements; an ORM would only hide it. Access is
-  serialized with a lock because the MCP SDK runs sync tools on worker threads.
+- **Plain `sqlite3`.** The schema is a handful of statements; an ORM would only hide it.
+- **Check and write in one transaction.** Commands run in `BEGIN IMMEDIATE` transactions, so a
+  rule checked at the start still holds at the write, whether the competing call comes from
+  another thread (the MCP SDK runs sync tools on worker threads) or another process (two MCP
+  clients on the same file). The database uses WAL so readers are not blocked by a writer.
+- **Migrations are atomic.** Each migration and its `user_version` bump commit together. A
+  database written by a newer version is refused instead of being misread.
 
 ## Development
 
@@ -92,12 +105,17 @@ Decisions worth knowing:
 uv run pytest
 uv run ruff check .
 uv run ruff format .
+uv run mypy
 ```
+
+On Windows, `uv run` reinstalls the project when dependencies change and fails while an MCP
+client is running `job-tracker-mcp.exe`. Close the client or use `uv run --no-sync`.
 
 ## Roadmap
 
 - [ ] `check_postings`: adapters that detect closed postings (Greenhouse, Workable, Recruitee first;
       LinkedIn requires a login, so it stays manual)
-- [ ] Import from a pasted list with date and status normalization
+- [x] Bulk import (`add_applications`)
+- [ ] Date and status normalization for pasted lists ("2 weeks ago", "отказ")
 - [ ] Read-only web view for phones
 - [ ] CI (GitHub Actions)

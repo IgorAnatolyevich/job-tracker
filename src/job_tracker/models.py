@@ -2,6 +2,7 @@
 
 from datetime import date, datetime
 from enum import StrEnum
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -31,14 +32,23 @@ TERMINAL_STATUSES = frozenset({Status.REJECTED, Status.WITHDRAWN})
 OPEN_STATUSES = frozenset(set(Status) - TERMINAL_STATUSES)
 # Statuses that prove the company reacted to the application.
 RESPONDED_STATUSES = frozenset({Status.SCREENING, Status.INTERVIEW, Status.OFFER, Status.REJECTED})
+# Statuses that only make sense for an application that was actually sent.
+SENT_ONLY_STATUSES = frozenset({Status.REJECTED, Status.GHOSTED})
+# Statuses that do not imply the application was sent.
+UNSENT_STATUSES = frozenset({Status.WISHLIST, Status.WITHDRAWN})
 
 MAX_TAGS = 20
 MAX_TAG_LENGTH = 40
+MAX_URL_LENGTH = 2000
+MAX_NOTE_LENGTH = 5000
 
 
 def norm_key(text: str) -> str:
-    """Case-insensitive, whitespace-insensitive key used for duplicate detection and search."""
-    return " ".join(text.casefold().split())
+    """Key used for duplicate detection and search.
+
+    Ignores case and runs of whitespace, and treats Russian 'ё' as 'е'.
+    """
+    return " ".join(text.casefold().replace("ё", "е").split())
 
 
 def normalize_tags(tags: list[str]) -> list[str]:
@@ -62,7 +72,7 @@ class NewApplication(BaseModel):
 
     company: str = Field(min_length=1, max_length=200)
     role: str = Field(min_length=1, max_length=200)
-    url: str | None = None
+    url: str | None = Field(default=None, max_length=MAX_URL_LENGTH)
     applied_on: date | None = None
     status: Status | None = None
     follow_up_on: date | None = None
@@ -75,6 +85,11 @@ class NewApplication(BaseModel):
             return None
         return clean_url(value)
 
+    @field_validator("tags", mode="before")
+    @classmethod
+    def _none_means_no_tags(cls, value: Any) -> Any:
+        return [] if value is None else value
+
     @field_validator("tags")
     @classmethod
     def _normalize_tags(cls, value: list[str]) -> list[str]:
@@ -86,7 +101,25 @@ class NewApplication(BaseModel):
             self.status = Status.APPLIED if self.applied_on else Status.WISHLIST
         if self.status is Status.WISHLIST and self.applied_on:
             raise ValueError("a wishlist entry cannot have an application date")
+        if self.status in TERMINAL_STATUSES and self.follow_up_on:
+            raise ValueError(f"a {self.status.value} application cannot have a follow-up date")
         return self
+
+    @property
+    def resolved_status(self) -> Status:
+        """The status after defaults were applied; always set once the model is validated."""
+        if self.status is None:
+            raise RuntimeError("NewApplication was not validated")
+        return self.status
+
+
+class ImportItem(NewApplication):
+    """One entry of a bulk import: an application plus its own duplicate override."""
+
+    allow_duplicate: bool = False
+
+    def to_new_application(self) -> NewApplication:
+        return NewApplication.model_construct(**self.model_dump(exclude={"allow_duplicate"}))
 
 
 class Application(BaseModel):
@@ -120,9 +153,9 @@ class StatusChange(BaseModel):
 
 
 class FunnelStats(BaseModel):
-    applied: int = Field(description="Applications that left the wishlist")
+    applied: int = Field(description="Applications that were actually sent (have a date)")
     responded: int = Field(
-        description="Applications that got any reply (screening, interview, offer, rejection)"
+        description="Sent applications that got any reply (screening, interview, offer, rejection)"
     )
     response_rate: float = Field(description="responded / applied, 0.0 when nothing was applied")
     by_status: dict[str, int]

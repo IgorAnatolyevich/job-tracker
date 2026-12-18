@@ -6,6 +6,7 @@ from pydantic import ValidationError
 from job_tracker.models import (
     OPEN_STATUSES,
     TERMINAL_STATUSES,
+    ImportItem,
     NewApplication,
     Status,
     norm_key,
@@ -69,6 +70,33 @@ def test_unknown_fields_are_rejected() -> None:
 
 def test_norm_key_ignores_case_and_extra_whitespace_including_cyrillic() -> None:
     assert norm_key("  Яндекс   Go ") == norm_key("яндекс go")
+
+
+def test_norm_key_treats_yo_as_ye() -> None:
+    assert norm_key("Ёлка Счёт") == norm_key("елка счет")
+
+
+@pytest.mark.parametrize("final", [Status.REJECTED, Status.WITHDRAWN])
+def test_a_finished_entry_cannot_have_a_follow_up_date(final: Status) -> None:
+    with pytest.raises(ValidationError, match="cannot have a follow-up"):
+        NewApplication(company="A", role="B", status=final, follow_up_on=date(2026, 12, 20))
+
+
+def test_null_tags_mean_no_tags() -> None:
+    assert NewApplication.model_validate({"company": "A", "role": "B", "tags": None}).tags == []
+
+
+def test_overlong_url_is_rejected() -> None:
+    with pytest.raises(ValidationError, match="url"):
+        NewApplication(company="A", role="B", url="https://example.com/" + "x" * 2000)
+
+
+def test_import_item_carries_its_duplicate_flag_separately() -> None:
+    item = ImportItem.model_validate({"company": "A", "role": "B", "allow_duplicate": "false"})
+    assert item.allow_duplicate is False
+    new = item.to_new_application()
+    assert type(new) is NewApplication
+    assert new.resolved_status is Status.WISHLIST
 
 
 def test_status_groups_are_consistent() -> None:

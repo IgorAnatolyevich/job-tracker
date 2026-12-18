@@ -4,9 +4,10 @@ from pathlib import Path
 
 import pytest
 
+from job_tracker import storage as storage_module
 from job_tracker.errors import NotFoundError
 from job_tracker.models import NewApplication, PostingStatus, Status
-from job_tracker.storage import SCHEMA_VERSION, Storage
+from job_tracker.storage import SCHEMA_VERSION, SchemaTooNewError, Storage
 
 from .conftest import UTC_PLUS_2
 
@@ -49,9 +50,16 @@ def test_naive_datetimes_are_rejected(storage: Storage) -> None:
 
 
 def test_non_latin_text_roundtrips(storage: Storage) -> None:
-    created = storage.add(make(company="Яндекс", tags=["удалёнка"]), now=NOW)
+    created = storage.add(make(company="Яндекс", tags=["Удаленка"]), now=NOW)
     assert storage.get(created.id).company == "Яндекс"
-    assert storage.get(created.id).tags == ["удалёнка"]
+    assert storage.get(created.id).tags == ["удаленка"]
+
+
+def test_yo_and_ye_are_the_same_letter_for_matching(storage: Storage) -> None:
+    storage.add(make(company="Ёлка", role="Разработчик", tags=["удалёнка"]), now=NOW)
+    assert len(storage.find_by_company_role("елка", "разработчик")) == 1
+    assert [a.company for a in storage.search(tag="удаленка")] == ["Ёлка"]
+    assert [a.company for a in storage.search(company="ЕЛКА")] == ["Ёлка"]
 
 
 def test_adding_records_the_initial_status_in_history(storage: Storage) -> None:
@@ -185,6 +193,59 @@ def test_funnel_counts(storage: Storage) -> None:
     assert (applied, responded) == (3, 1)
 
 
+def test_funnel_counts_only_applications_with_a_date_as_sent(storage: Storage) -> None:
+    storage.add(make("Sent", "Dev", applied_on=date(2026, 12, 10)), now=NOW)
+    storage.add(make("Never sent", "Dev", status=Status.WITHDRAWN), now=NOW)
+    _, applied, _ = storage.funnel_counts()
+    assert applied == 1
+
+
+def test_find_by_url(storage: Storage) -> None:
+    created = storage.add(make(url="https://linkedin.com/jobs/view/7?trk=x"), now=NOW)
+    assert storage.find_by_url("https://linkedin.com/jobs/view/7") == [created]
+    assert storage.find_by_url("https://linkedin.com/jobs/view/8") == []
+
+
+def test_search_without_limit_returns_everything(storage: Storage) -> None:
+    for i in range(120):
+        storage.add(make(f"C{i}"), now=NOW)
+    assert len(storage.search(limit=None)) == 120
+
+
+# -- transactions ------------------------------------------------------------------------
+
+
+def test_atomic_rolls_back_everything_on_error(storage: Storage) -> None:
+    with pytest.raises(RuntimeError), storage.atomic():
+        storage.add(make("A"), now=NOW)
+        storage.add(make("B"), now=NOW)
+        raise RuntimeError("boom")
+    assert storage.search() == []
+
+
+def test_nested_atomic_error_undoes_only_the_inner_block(storage: Storage) -> None:
+    with storage.atomic():
+        storage.add(make("Kept"), now=NOW)
+        with pytest.raises(RuntimeError), storage.atomic():
+            storage.add(make("Undone"), now=NOW)
+            raise RuntimeError("boom")
+        storage.add(make("Also kept"), now=NOW)
+    assert sorted(a.company for a in storage.search()) == ["Also kept", "Kept"]
+
+
+def test_write_lock_is_shared_between_processes(tmp_path: Path) -> None:
+    db = tmp_path / "tracker.db"
+    with Storage(db) as first, Storage(db, busy_timeout=0.1) as second:
+        with first.atomic():
+            first.add(make("A"), now=NOW)
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                second.add(make("B"), now=NOW)
+        assert [a.company for a in second.search()] == ["A"]
+
+
+# -- files and migrations ----------------------------------------------------------------
+
+
 def test_data_survives_reopening_and_schema_version_is_recorded(tmp_path: Path) -> None:
     db = tmp_path / "nested" / "tracker.db"  # parent directory does not exist yet
     with Storage(db) as store:
@@ -193,3 +254,80 @@ def test_data_survives_reopening_and_schema_version_is_recorded(tmp_path: Path) 
         assert store.get(1).company == "Acme"
     with sqlite3.connect(db) as raw:
         assert raw.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        assert raw.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+
+
+def test_home_directory_in_the_path_is_expanded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    with Storage("~/data/tracker.db") as store:
+        store.add(make(), now=NOW)
+    assert (tmp_path / "data" / "tracker.db").exists()
+    assert not (tmp_path / "~").exists()
+
+
+def test_a_database_from_a_newer_version_is_refused(tmp_path: Path) -> None:
+    db = tmp_path / "tracker.db"
+    with sqlite3.connect(db) as raw:
+        raw.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 1}")
+    with pytest.raises(SchemaTooNewError, match="newer"):
+        Storage(db)
+
+
+def test_a_failed_migration_leaves_the_version_untouched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "tracker.db"
+    broken = (*storage_module._MIGRATIONS, "CREATE TABLE t (x); THIS IS NOT SQL;")
+    monkeypatch.setattr(storage_module, "_MIGRATIONS", broken)
+    monkeypatch.setattr(storage_module, "SCHEMA_VERSION", len(broken))
+    with pytest.raises(sqlite3.OperationalError):
+        Storage(db)
+    with sqlite3.connect(db) as raw:
+        assert raw.execute("PRAGMA user_version").fetchone()[0] == len(broken) - 1
+        tables = {r[0] for r in raw.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert "t" not in tables
+
+
+def _version_1_database(path: Path) -> None:
+    """A database as the first release left it, including rows the old rules allowed."""
+    with sqlite3.connect(path) as raw:
+        raw.executescript(storage_module._MIGRATIONS[0])
+        raw.execute("PRAGMA user_version = 1")
+        stamp = "2026-12-01T09:00:00+00:00"
+        rows = [
+            # id, company, key, applied_on, status, tags
+            (1, "Ёлка", "ёлка", None, "applied", '["удалёнка"]'),
+            (2, "Wish", "wish", "2026-12-05", "withdrawn", "[]"),
+            (3, "Kept", "kept", "2026-11-20", "withdrawn", "[]"),
+            (4, "Dream", "dream", None, "wishlist", "[]"),
+        ]
+        for app_id, company, key, applied_on, status, tags in rows:
+            raw.execute(
+                "INSERT INTO applications (id, company, role, company_key, role_key,"
+                " applied_on, status, tags, created_at, updated_at)"
+                " VALUES (?, ?, 'Dev', ?, 'dev', ?, ?, ?, ?, ?)",
+                (app_id, company, key, applied_on, status, tags, stamp, stamp),
+            )
+        history = [(2, "wishlist", "withdrawn"), (3, "applied", "withdrawn")]
+        for app_id, before, after in history:
+            raw.execute(
+                "INSERT INTO status_history (application_id, changed_at, from_status, to_status)"
+                " VALUES (?, ?, ?, ?)",
+                (app_id, stamp, before, after),
+            )
+
+
+def test_migration_2_repairs_data_written_under_the_old_rules(tmp_path: Path) -> None:
+    db = tmp_path / "tracker.db"
+    _version_1_database(db)
+    with Storage(db) as store:
+        assert store.get(1).applied_on == date(2026, 12, 1)  # sent, date was missing
+        assert store.get(1).tags == ["удаленка"]
+        assert len(store.find_by_company_role("елка", "dev")) == 1
+        assert store.get(2).applied_on is None  # withdrawn straight from the wishlist
+        assert store.get(3).applied_on == date(2026, 11, 20)  # really applied, then withdrawn
+        assert store.get(4).applied_on is None
