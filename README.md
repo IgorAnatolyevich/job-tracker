@@ -53,11 +53,14 @@ The database lives in `~/.job-tracker/tracker.db`. Set `JOB_TRACKER_DB` to use a
 | `get_application` | One application with its notes and status history. |
 | `list_applications` | Filter by status, company, tag, posting status. Newest first. |
 | `set_follow_up` / `follow_ups_due` | Plan follow-ups and list what is due (overdue included). |
-| `daily_summary` | What needs attention today: follow-ups due, conversations under way, applications going quiet. |
+| `daily_summary` | What needs attention today: interviews today and tomorrow, interviews to record, follow-ups due, conversations under way, applications going quiet. |
+| `schedule_interview` | Add an interview (HR, technical, take-home, final) with time, people and link. Moves the application forward. |
+| `update_interview` | Reschedule, fix details, or record how it went (completed, cancelled, notes). |
+| `upcoming_interviews` | Interviews from today through the next N days. |
 | `mark_ghosted` | Lists applications with no news for `quiet_days`; called again with the chosen ids, marks them ghosted. |
 | `set_reply_date` | Record when the company replied, for an application added already answered (e.g. imported). |
 | `set_posting_status` | Mark the posting as open, closed or unknown (stamps the check date). |
-| `response_analytics` | Counts per current status; reply, interview and offer rates by job board, tag and week or month sent; days to the first reply; days per stage; how long open applications have waited. |
+| `response_analytics` | Counts per current status; reply, interview and offer rates by job board, tag and week or month sent; days to the first reply; days per stage; how long open applications have waited; at which stage rejections come; interviews held by kind. |
 
 Analytics timings come from status changes recorded while tracking. Entries imported straight
 into a later status count as replies but are left out of the timings, since their history does
@@ -78,6 +81,10 @@ not say when the reply came.
   offer, sets the follow-up a week later (counted from the application date when it is sent).
   A date you set yourself is never moved; finishing or ghosting clears any date. Set
   `JOB_TRACKER_FOLLOW_UP_DAYS` to change the week, or to `0` to turn this off.
+- Interviews prove progress: scheduling an HR call moves the application to `screening`, any
+  other named round to `interview` (never backwards). After an interview the follow-up moves to
+  a week after it, unless you set one yourself. An interview counts as completed only once it
+  has started. Times without a timezone are your local time.
 - "No news" counts from the last recorded status change, or from the application date if there
   was none since: an application imported a week after it was sent has been quiet for a week.
 - A wishlist entry must be applied before it can be `rejected` or `ghosted`; withdrawing it
@@ -103,6 +110,7 @@ service.py    Commands and queries: checks each one against the rules, runs it i
               transaction, stores the result. Takes a clock.
 statuses.py   The lifecycle: statuses, the groups the rules use, the transition table.
 reminders.py  Follow-up planning and quiet applications, as pure functions.
+interviews.py What an interview means for the status and the follow-up, as pure functions.
 analytics.py  Response analytics, as pure functions over applications and status history.
 storage.py    SQLite with versioned migrations (PRAGMA user_version). No ORM.
 models.py     Pydantic models and input validation.
@@ -145,5 +153,5 @@ client is running `job-tracker-mcp.exe`. Close the client or use `uv run --no-sy
 - [ ] Read-only web view for phones
 - [x] CI (GitHub Actions): tests, lint, formatting and types on Linux and Windows
 - [x] Automatic follow-ups, daily summary, `mark_ghosted`
-- [ ] Interviews as events (date, type, people), "what's on this week"
+- [x] Interviews as events (date, type, people), "what's on this week"
 - [ ] Keep the posting text and salary range when adding an application

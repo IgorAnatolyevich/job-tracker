@@ -178,7 +178,8 @@ def test_mark_ghosted_marks_only_current_candidates(service: TrackerService) -> 
 
     assert [a.id for a in result.marked] == [quiet.id]
     assert [s.id for s in result.skipped] == [fresh.id, replied.id]
-    app, notes, _ = service.details(quiet.id)
+    details = service.details(quiet.id)
+    app, notes = details.application, details.notes
     assert app.status is Status.GHOSTED
     assert app.follow_up_on is None
     assert notes[0].text == "Marked ghosted: no news for 17 days"

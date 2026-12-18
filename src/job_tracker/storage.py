@@ -21,6 +21,9 @@ from typing import Self
 from .errors import NotFoundError
 from .models import (
     Application,
+    Interview,
+    InterviewKind,
+    InterviewOutcome,
     NewApplication,
     Note,
     PostingStatus,
@@ -109,6 +112,24 @@ _MIGRATIONS: tuple[str | Callable[[sqlite3.Connection], None], ...] = (
     """,
     # 4: URLs with query parameters in canonical (sorted) order
     _reclean_urls,
+    # 5: interviews as events
+    """
+    CREATE TABLE interviews (
+        id               INTEGER PRIMARY KEY AUTOINCREMENT,
+        application_id   INTEGER NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+        scheduled_at     TEXT NOT NULL,
+        duration_minutes INTEGER,
+        kind             TEXT NOT NULL,
+        with_whom        TEXT,
+        location         TEXT,
+        outcome          TEXT NOT NULL DEFAULT 'scheduled',
+        notes            TEXT,
+        created_at       TEXT NOT NULL,
+        updated_at       TEXT NOT NULL
+    );
+    CREATE INDEX idx_interviews_application ON interviews(application_id);
+    CREATE INDEX idx_interviews_scheduled_at ON interviews(scheduled_at);
+    """,
 )
 
 SCHEMA_VERSION = len(_MIGRATIONS)
@@ -168,6 +189,22 @@ def _to_application(row: sqlite3.Row) -> Application:
         follow_up_on=_date(row["follow_up_on"]),
         follow_up_auto=bool(row["follow_up_auto"]),
         tags=json.loads(row["tags"]),
+        created_at=datetime.fromisoformat(row["created_at"]),
+        updated_at=datetime.fromisoformat(row["updated_at"]),
+    )
+
+
+def _to_interview(row: sqlite3.Row) -> Interview:
+    return Interview(
+        id=row["id"],
+        application_id=row["application_id"],
+        scheduled_at=datetime.fromisoformat(row["scheduled_at"]),
+        duration_minutes=row["duration_minutes"],
+        kind=InterviewKind(row["kind"]),
+        with_whom=row["with_whom"],
+        location=row["location"],
+        outcome=InterviewOutcome(row["outcome"]),
+        notes=row["notes"],
         created_at=datetime.fromisoformat(row["created_at"]),
         updated_at=datetime.fromisoformat(row["updated_at"]),
     )
@@ -535,6 +572,116 @@ class Storage:
                 "SELECT * FROM status_history ORDER BY application_id, changed_at, id"
             ).fetchall()
         return [_to_status_change(r) for r in rows]
+
+    # -- interviews ----------------------------------------------------------------------
+
+    # Columns update_interview may change; values are always passed as parameters.
+    _INTERVIEW_FIELDS = frozenset(
+        {"scheduled_at", "duration_minutes", "kind", "with_whom", "location", "outcome", "notes"}
+    )
+
+    def add_interview(
+        self,
+        app_id: int,
+        *,
+        scheduled_at: datetime,
+        kind: InterviewKind,
+        duration_minutes: int | None = None,
+        with_whom: str | None = None,
+        location: str | None = None,
+        notes: str | None = None,
+        now: datetime,
+    ) -> Interview:
+        stamp = _ts(now)
+        with self.atomic():
+            self.get(app_id)  # raises NotFoundError for unknown ids
+            cursor = self._conn.execute(
+                "INSERT INTO interviews (application_id, scheduled_at, duration_minutes, kind,"
+                " with_whom, location, outcome, notes, created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    app_id,
+                    _ts(scheduled_at),
+                    duration_minutes,
+                    kind.value,
+                    with_whom,
+                    location,
+                    InterviewOutcome.SCHEDULED.value,
+                    notes,
+                    stamp,
+                    stamp,
+                ),
+            )
+            interview_id = cursor.lastrowid
+            if interview_id is None:
+                raise RuntimeError("SQLite did not return the new row id")
+            return self.get_interview(interview_id)
+
+    def update_interview(
+        self, interview_id: int, changes: dict[str, object], *, now: datetime
+    ) -> Interview:
+        """Change the given fields. Datetimes and enums are converted for storage."""
+        unknown = set(changes) - self._INTERVIEW_FIELDS
+        if unknown:
+            raise ValueError(f"not interview fields: {sorted(unknown)}")
+        values: list[object] = []
+        for value in changes.values():
+            if isinstance(value, datetime):
+                value = _ts(value)
+            elif isinstance(value, (InterviewKind, InterviewOutcome)):
+                value = value.value
+            values.append(value)
+        assignments = ", ".join(f"{name} = ?" for name in changes)
+        with self.atomic():
+            cursor = self._conn.execute(
+                f"UPDATE interviews SET {assignments}, updated_at = ? WHERE id = ?",  # noqa: S608
+                (*values, _ts(now), interview_id),
+            )
+            if cursor.rowcount == 0:
+                raise NotFoundError(f"interview {interview_id} not found")
+            return self.get_interview(interview_id)
+
+    def get_interview(self, interview_id: int) -> Interview:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM interviews WHERE id = ?", (interview_id,)
+            ).fetchone()
+        if row is None:
+            raise NotFoundError(f"interview {interview_id} not found")
+        return _to_interview(row)
+
+    def interviews(
+        self,
+        *,
+        app_id: int | None = None,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        outcomes: Sequence[InterviewOutcome] | None = None,
+    ) -> list[Interview]:
+        """Interviews by start time, optionally of one application, in [start, end)."""
+        clauses: list[str] = []
+        params: list[object] = []
+        if app_id is not None:
+            clauses.append("application_id = ?")
+            params.append(app_id)
+        if start is not None:
+            clauses.append("scheduled_at >= ?")
+            params.append(_ts(start))
+        if end is not None:
+            clauses.append("scheduled_at < ?")
+            params.append(_ts(end))
+        if outcomes is not None:
+            if not outcomes:
+                return []
+            clauses.append(f"outcome IN ({_placeholders(len(outcomes))})")
+            params.extend(o.value for o in outcomes)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT * FROM interviews {where} ORDER BY scheduled_at, id",  # noqa: S608
+                params,
+            ).fetchall()
+        return [_to_interview(r) for r in rows]
 
     def split_imported_reply(
         self, app_id: int, *, applied_at: datetime, replied_at: datetime

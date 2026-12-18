@@ -1,7 +1,8 @@
 """Business rules. Storage knows how to save things; this layer decides what is allowed.
 
 The service orchestrates: it checks a command against the lifecycle rules (``statuses``),
-asks the pure modules (``reminders``, ``analytics``) what follows, and stores the result.
+asks the pure modules (``reminders``, ``interviews``, ``analytics``) what follows, and stores
+the result.
 Every command that checks something and then writes runs inside ``storage.atomic()``, so the
 check still holds when the write happens, even with concurrent tool calls.
 """
@@ -12,7 +13,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from . import reminders
+from . import interviews, reminders
 from .analytics import Analytics, Period, build_analytics
 from .errors import (
     DuplicateApplicationError,
@@ -24,8 +25,13 @@ from .errors import (
 from .models import (
     MAX_NOTE_LENGTH,
     Application,
+    ApplicationDetails,
     ImportItem,
     ImportResult,
+    Interview,
+    InterviewKind,
+    InterviewOutcome,
+    InterviewWithApplication,
     NewApplication,
     Note,
     PostingStatus,
@@ -73,6 +79,25 @@ def _clean_note(text: str) -> str:
     return cleaned
 
 
+MAX_INTERVIEW_FIELD_LENGTH = 500
+MAX_INTERVIEW_MINUTES = 24 * 60
+
+
+def _clean_text(value: str | None, name: str, limit: int) -> str | None:
+    """Strip an optional free-text field; blank means none."""
+    if value is None or not value.strip():
+        return None
+    cleaned = value.strip()
+    if len(cleaned) > limit:
+        raise InvalidInputError(f"{name} is longer than {limit} characters")
+    return cleaned
+
+
+def _check_duration(minutes: int | None) -> None:
+    if minutes is not None and not 1 <= minutes <= MAX_INTERVIEW_MINUTES:
+        raise InvalidInputError(f"duration_minutes must be between 1 and {MAX_INTERVIEW_MINUTES}")
+
+
 class TrackerService:
     def __init__(
         self,
@@ -91,6 +116,18 @@ class TrackerService:
 
     def _today(self) -> date:
         return self._clock().date()
+
+    def _local(self, interview: Interview) -> Interview:
+        """The interview with its start in the user's timezone, as people read it."""
+        local = interview.scheduled_at.astimezone(self._clock().tzinfo)
+        return interview.model_copy(update={"scheduled_at": local})
+
+    def _aware(self, moment: datetime) -> datetime:
+        """A time without a timezone is the user's local time."""
+        return moment if moment.tzinfo else moment.replace(tzinfo=self._clock().tzinfo)
+
+    def _start_of(self, day: date) -> datetime:
+        return datetime.combine(day, time(0, 0), tzinfo=self._clock().tzinfo)
 
     def _replan_follow_up(self, app: Application, *, now: datetime) -> Application:
         """Store the follow-up the application should have in its (new) status."""
@@ -256,17 +293,147 @@ class TrackerService:
             app_id, posting_status, checked_on=self._today(), now=self._clock()
         )
 
+    def schedule_interview(
+        self,
+        app_id: int,
+        scheduled_at: datetime,
+        kind: InterviewKind,
+        *,
+        duration_minutes: int | None = None,
+        with_whom: str | None = None,
+        location: str | None = None,
+        notes: str | None = None,
+    ) -> tuple[Interview, Application]:
+        """Add a meeting to an application. Returns the meeting and the application.
+
+        A meeting proves how far the application got: an HR call moves it to screening, any
+        other named round to interview (only ever forward). After the meeting the next move
+        is the company's, so an automatic follow-up is planned for some days after it.
+        """
+        _check_duration(duration_minutes)
+        fields = {
+            "with_whom": _clean_text(with_whom, "with_whom", MAX_INTERVIEW_FIELD_LENGTH),
+            "location": _clean_text(location, "location", MAX_INTERVIEW_FIELD_LENGTH),
+            "notes": _clean_text(notes, "notes", MAX_NOTE_LENGTH),
+        }
+        with self._storage.atomic():
+            app = self._storage.get(app_id)
+            if app.status in TERMINAL_STATUSES:
+                raise NotAllowedError(
+                    f"application {app_id} is {app.status.value}; a finished application gets "
+                    "no new interviews"
+                )
+            now = self._clock()
+            interview = self._local(
+                self._storage.add_interview(
+                    app_id,
+                    scheduled_at=self._aware(scheduled_at),
+                    kind=kind,
+                    duration_minutes=duration_minutes,
+                    now=now,
+                    **fields,
+                )
+            )
+            target = interviews.status_after_scheduling(app.status, kind)
+            if target is not None:
+                app = self.change_status(app_id, target)
+            follow_up = interviews.follow_up_after_interview(
+                app, interview, days=self._follow_up_days
+            )
+            if follow_up is not None:
+                app = self._storage.set_follow_up(app_id, follow_up, now=now, auto=True)
+            return interview, app
+
+    def update_interview(
+        self,
+        interview_id: int,
+        *,
+        scheduled_at: datetime | None = None,
+        kind: InterviewKind | None = None,
+        duration_minutes: int | None = None,
+        with_whom: str | None = None,
+        location: str | None = None,
+        outcome: InterviewOutcome | None = None,
+        notes: str | None = None,
+    ) -> Interview:
+        """Reschedule a meeting, fix its details, or record how it went.
+
+        Only the fields given change. A meeting can be marked completed once it has started.
+        """
+        _check_duration(duration_minutes)
+        changes: dict[str, object] = {}
+        if scheduled_at is not None:
+            changes["scheduled_at"] = self._aware(scheduled_at)
+        if kind is not None:
+            changes["kind"] = kind
+        if duration_minutes is not None:
+            changes["duration_minutes"] = duration_minutes
+        for name, value, limit in (
+            ("with_whom", with_whom, MAX_INTERVIEW_FIELD_LENGTH),
+            ("location", location, MAX_INTERVIEW_FIELD_LENGTH),
+            ("notes", notes, MAX_NOTE_LENGTH),
+        ):
+            if value is not None:
+                changes[name] = _clean_text(value, name, limit)
+        if outcome is not None:
+            changes["outcome"] = outcome
+        if not changes:
+            raise InvalidInputError("nothing to change: give at least one field")
+        with self._storage.atomic():
+            current = self._storage.get_interview(interview_id)
+            starts = changes.get("scheduled_at", current.scheduled_at)
+            now = self._clock()
+            started = not isinstance(starts, datetime) or starts <= now
+            if outcome is InterviewOutcome.COMPLETED and not started:
+                raise InvalidInputError(
+                    "this interview has not started yet, so it cannot be completed; "
+                    "reschedule it first if the date is wrong"
+                )
+            return self._local(self._storage.update_interview(interview_id, changes, now=now))
+
     # -- queries -------------------------------------------------------------------------
 
     def get(self, app_id: int) -> Application:
         return self._storage.get(app_id)
 
-    def details(self, app_id: int) -> tuple[Application, list[Note], list[StatusChange]]:
-        return (
-            self._storage.get(app_id),
-            self._storage.notes(app_id),
-            self._storage.history(app_id),
+    def details(self, app_id: int) -> ApplicationDetails:
+        return ApplicationDetails(
+            application=self._storage.get(app_id),
+            notes=self._storage.notes(app_id),
+            history=self._storage.history(app_id),
+            interviews=[self._local(iv) for iv in self._storage.interviews(app_id=app_id)],
         )
+
+    def _with_applications(self, found: Sequence[Interview]) -> list[InterviewWithApplication]:
+        apps = {app.id: app for app in self._storage.search(limit=None)}
+        return [
+            InterviewWithApplication(
+                interview=self._local(iv),
+                company=apps[iv.application_id].company,
+                role=apps[iv.application_id].role,
+                status=apps[iv.application_id].status,
+            )
+            for iv in found
+        ]
+
+    def upcoming_interviews(self, days: int = 7) -> list[InterviewWithApplication]:
+        """Scheduled meetings from the start of today through the next ``days`` days."""
+        if not 0 <= days <= 366:
+            raise InvalidInputError("days must be between 0 and 366")
+        today = self._today()
+        found = self._storage.interviews(
+            start=self._start_of(today),
+            end=self._start_of(today + timedelta(days=days + 1)),
+            outcomes=[InterviewOutcome.SCHEDULED],
+        )
+        return self._with_applications(found)
+
+    def interviews_to_record(self) -> list[InterviewWithApplication]:
+        """Meetings that are over but still marked scheduled."""
+        scheduled = self._storage.interviews(
+            end=self._clock(), outcomes=[InterviewOutcome.SCHEDULED]
+        )
+        return self._with_applications(interviews.needing_outcome(scheduled, self._clock()))
 
     def search(
         self,
@@ -341,6 +508,8 @@ class TrackerService:
             raise InvalidInputError("quiet_days must be at least 1")
         return DailySummary(
             today=self._today(),
+            interviews_soon=self.upcoming_interviews(days=1),
+            interviews_to_record=self.interviews_to_record(),
             follow_ups_due=self.follow_ups_due(),
             active=self._quiet(ACTIVE_STATUSES),
             going_quiet=self.ghost_candidates(quiet_days),
@@ -370,4 +539,5 @@ class TrackerService:
             period=period,
             applied_from=applied_from,
             applied_to=applied_to,
+            interviews=self._storage.interviews(),
         )

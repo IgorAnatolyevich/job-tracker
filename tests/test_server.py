@@ -16,6 +16,9 @@ EXPECTED_TOOLS = {
     "add_applications",
     "update_status",
     "undo_status_change",
+    "schedule_interview",
+    "update_interview",
+    "upcoming_interviews",
     "add_note",
     "get_application",
     "list_applications",
@@ -245,3 +248,26 @@ def test_bulk_import_advertises_the_item_fields(server: MCPServer) -> None:
     assert set(item["required"]) == {"company", "role"}
     assert "$ref" not in str(item)  # self-contained: no dangling references
     assert "interview" in str(item["properties"]["status"])
+
+
+def test_interviews_through_the_tools(server: MCPServer) -> None:
+    app = call(server, "add_application", company="Acme", role="Dev", applied_on="2026-12-10")
+    scheduled = call(
+        server,
+        "schedule_interview",
+        application_id=app["id"],
+        scheduled_at="2026-12-22T15:00",
+        kind="technical",
+        with_whom="Anna",
+    )
+    assert scheduled["interview"]["scheduled_at"] == "2026-12-22T15:00:00+02:00"
+    assert scheduled["application"]["status"] == "interview"
+
+    week = call(server, "upcoming_interviews")["result"]
+    assert [(w["company"], w["interview"]["with_whom"]) for w in week] == [("Acme", "Anna")]
+
+    interview_id = scheduled["interview"]["id"]
+    updated = call(server, "update_interview", interview_id=interview_id, outcome="cancelled")
+    assert updated["outcome"] == "cancelled"
+    details = call(server, "get_application", application_id=app["id"])
+    assert [i["outcome"] for i in details["interviews"]] == ["cancelled"]

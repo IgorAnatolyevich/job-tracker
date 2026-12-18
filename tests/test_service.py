@@ -133,7 +133,8 @@ def test_bulk_import_stores_nothing_when_something_unexpected_fails(
 def test_status_change_records_history_and_optional_note(service: TrackerService) -> None:
     app = applied(service, "Acme")
     service.change_status(app.id, Status.SCREENING, note="HR call on Monday")
-    _, notes, history = service.details(app.id)
+    details = service.details(app.id)
+    notes, history = details.notes, details.history
     assert [n.text for n in notes] == ["HR call on Monday"]
     assert [h.to_status for h in history] == [Status.APPLIED, Status.SCREENING]
 
@@ -191,7 +192,7 @@ def test_status_never_moves_backwards(
     with pytest.raises(InvalidTransitionError, match="undo_status_change"):
         service.change_status(app.id, backwards)
     assert service.get(app.id).status is path[-1]
-    assert len(service.details(app.id)[2]) == len(path) + 1  # nothing recorded
+    assert len(service.details(app.id).history) == len(path) + 1  # nothing recorded
 
 
 def test_every_stage_can_skip_ahead_and_end(service: TrackerService) -> None:
@@ -208,9 +209,9 @@ def test_undo_takes_back_a_wrong_change(service: TrackerService) -> None:
     restored, undone = service.undo_status_change(app.id)
     assert (undone.from_status, undone.to_status) == (Status.SCREENING, Status.OFFER)
     assert restored.status is Status.SCREENING
-    history = service.details(app.id)[2]
+    history = service.details(app.id).history
     assert [h.to_status for h in history] == [Status.APPLIED, Status.SCREENING]
-    assert [n.text for n in service.details(app.id)[1]] == ["meant interview"]  # notes stay
+    assert [n.text for n in service.details(app.id).notes] == ["meant interview"]  # notes stay
     assert service.change_status(app.id, Status.INTERVIEW).status is Status.INTERVIEW
 
 
@@ -448,7 +449,7 @@ def test_empty_or_huge_notes_are_refused(service: TrackerService, text: str) -> 
 def test_a_blank_note_with_a_status_change_is_ignored(service: TrackerService) -> None:
     app = applied(service, "Acme")
     service.change_status(app.id, Status.SCREENING, note="  ")
-    _, notes, _ = service.details(app.id)
+    notes = service.details(app.id).notes
     assert notes == []
 
 

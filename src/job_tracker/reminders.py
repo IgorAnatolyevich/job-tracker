@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 
 from pydantic import BaseModel, Field
 
-from .models import Application, StatusChange
+from .models import Application, InterviewWithApplication, StatusChange
 from .statuses import NO_FOLLOW_UP_STATUSES, WAITING_STATUSES, Status
 
 DEFAULT_FOLLOW_UP_DAYS = 7
@@ -36,6 +36,12 @@ class GhostResult(BaseModel):
 
 class DailySummary(BaseModel):
     today: date
+    interviews_soon: list[InterviewWithApplication] = Field(
+        description="Scheduled interviews today and tomorrow, earliest first"
+    )
+    interviews_to_record: list[InterviewWithApplication] = Field(
+        description="Interviews that are over but have no outcome yet: ask how they went"
+    )
     follow_ups_due: list[Application] = Field(
         description="Open applications whose follow-up date is today or overdue"
     )

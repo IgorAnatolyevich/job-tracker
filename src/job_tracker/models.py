@@ -23,6 +23,20 @@ class PostingStatus(StrEnum):
     UNKNOWN = "unknown"
 
 
+class InterviewKind(StrEnum):
+    HR = "hr"  # recruiter or HR screen
+    TECHNICAL = "technical"  # coding, system design, technical discussion
+    TAKE_HOME = "take_home"  # test assignment
+    FINAL = "final"  # final round, hiring manager, team fit
+    OTHER = "other"
+
+
+class InterviewOutcome(StrEnum):
+    SCHEDULED = "scheduled"
+    COMPLETED = "completed"
+    CANCELLED = "cancelled"
+
+
 MAX_TAGS = 20
 MAX_TAG_LENGTH = 40
 MAX_URL_LENGTH = 2000
@@ -141,6 +155,34 @@ class StatusChange(BaseModel):
     changed_at: datetime
     from_status: Status | None
     to_status: Status
+
+
+class Interview(BaseModel):
+    id: int
+    application_id: int
+    scheduled_at: datetime = Field(description="Start, in the user's local time")
+    duration_minutes: int | None
+    kind: InterviewKind
+    with_whom: str | None = Field(description="Interviewers: names, roles")
+    location: str | None = Field(description="Call link, phone or address")
+    outcome: InterviewOutcome
+    notes: str | None = Field(description="How it went, questions asked, what comes next")
+    created_at: datetime
+    updated_at: datetime
+
+
+class InterviewWithApplication(BaseModel):
+    interview: Interview
+    company: str
+    role: str
+    status: Status = Field(description="The application's current status")
+
+
+class ApplicationDetails(BaseModel):
+    application: Application
+    notes: list[Note]
+    history: list[StatusChange]
+    interviews: list[Interview]
 
 
 class SkippedItem(BaseModel):

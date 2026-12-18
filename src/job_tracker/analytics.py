@@ -21,7 +21,7 @@ from statistics import median
 
 from pydantic import BaseModel, Field
 
-from .models import Application, StatusChange
+from .models import Application, Interview, InterviewOutcome, StatusChange
 from .statuses import INTERVIEW_STATUSES, RESPONDED_STATUSES, Status
 
 NO_SOURCE = "none"
@@ -74,6 +74,13 @@ class Analytics(BaseModel):
     awaiting_reply: DurationStats = Field(
         description="Applications still in 'applied', by days since they were sent"
     )
+    rejections_by_stage: dict[str, int] = Field(
+        description="Rejections by the status they came in: applied means rejected on the CV. "
+        "'unknown' for entries imported as already rejected"
+    )
+    interviews_held: dict[str, int] = Field(
+        description="Completed interviews by kind (hr, technical, take_home, final, other)"
+    )
 
 
 def _durations(days: Iterable[int]) -> DurationStats:
@@ -105,6 +112,9 @@ class _Calculator:
         self._reached = {
             app.id: {h.to_status for h in self._history[app.id]} | {app.status} for app in apps
         }
+
+    def history(self, app_id: int) -> list[StatusChange]:
+        return self._history[app_id]
 
     def local_date(self, moment: datetime) -> date:
         return moment.astimezone(self._tz).date()
@@ -158,6 +168,7 @@ def build_analytics(
     period: Period = Period.WEEK,
     applied_from: date | None = None,
     applied_to: date | None = None,
+    interviews: Sequence[Interview] = (),
 ) -> Analytics:
     sent = [
         app
@@ -174,6 +185,7 @@ def build_analytics(
     stage_days: dict[str, list[int]] = defaultdict(list)
     first_response: list[int] = []
     waiting: list[int] = []
+    rejections: dict[str, int] = defaultdict(int)
 
     for app in sent:
         applied_on = app.applied_on
@@ -191,6 +203,16 @@ def build_analytics(
             stage_days[status.value].append(spent)
         if app.status is Status.APPLIED:
             waiting.append((today - applied_on).days)
+        for change in calc.history(app.id):
+            if change.to_status is Status.REJECTED:
+                stage = change.from_status.value if change.from_status else "unknown"
+                rejections[stage] += 1
+
+    sent_ids = {app.id for app in sent}
+    held: dict[str, int] = defaultdict(int)
+    for interview in interviews:
+        if interview.application_id in sent_ids and interview.outcome is InterviewOutcome.COMPLETED:
+            held[interview.kind.value] += 1
 
     return Analytics(
         applied_from=applied_from,
@@ -209,4 +231,6 @@ def build_analytics(
         first_response_days=_durations(first_response),
         days_in_stage={status: _durations(days) for status, days in stage_days.items()},
         awaiting_reply=_durations(waiting),
+        rejections_by_stage=dict(sorted(rejections.items())),
+        interviews_held=dict(sorted(held.items())),
     )
