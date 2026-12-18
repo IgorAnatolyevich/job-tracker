@@ -11,6 +11,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, ValidationError
 
+from .analytics import Period
 from .errors import TrackerError, format_validation_error
 from .models import NewApplication, PostingStatus, Status
 from .service import TrackerService
@@ -161,6 +162,24 @@ def build_server(service: TrackerService) -> MCPServer:
     def stale_applications(days: int = 14) -> list[dict[str, Any]]:
         """Applications still in applied or screening with no change for at least N days."""
         return [_dump(app) for app in service.stale_applications(days)]
+
+    @tool
+    def response_analytics(
+        applied_from: date | None = None,
+        applied_to: date | None = None,
+        period: Period = Period.WEEK,
+    ) -> dict[str, Any]:
+        """Where applications get replies and how fast, for sent applications.
+
+        Reply, interview and offer counts broken down by job board, tag and week or month
+        sent; days to the first reply; days spent in each status; how long open applications
+        have been waiting. Optionally limited to applications sent within a date range.
+        Every number comes with its sample size: treat groups of fewer than 5 applications as
+        anecdotes, not trends.
+        """
+        return _dump(
+            service.analytics(applied_from=applied_from, applied_to=applied_to, period=period)
+        )
 
     @tool
     def funnel_stats() -> dict[str, Any]:

@@ -11,6 +11,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from .analytics import Analytics, Period, build_analytics
 from .errors import (
     DuplicateApplicationError,
     InvalidInputError,
@@ -213,6 +214,30 @@ class TrackerService:
         cutoff = self._clock() - timedelta(days=days)
         return self._storage.stale(
             [Status.APPLIED, Status.SCREENING], last_change_on_or_before=cutoff
+        )
+
+    def analytics(
+        self,
+        *,
+        applied_from: date | None = None,
+        applied_to: date | None = None,
+        period: Period = Period.WEEK,
+    ) -> Analytics:
+        if applied_from and applied_to and applied_from > applied_to:
+            raise InvalidInputError("applied_from must not be after applied_to")
+        try:
+            period = Period(period)
+        except ValueError:
+            raise InvalidInputError("period must be 'week' or 'month'") from None
+        now = self._clock()
+        return build_analytics(
+            self._storage.search(limit=None),
+            self._storage.all_history(),
+            today=now.date(),
+            tz=now.tzinfo,
+            period=period,
+            applied_from=applied_from,
+            applied_to=applied_to,
         )
 
     def funnel_stats(self) -> FunnelStats:

@@ -23,6 +23,7 @@ EXPECTED_TOOLS = {
     "follow_ups_due",
     "stale_applications",
     "funnel_stats",
+    "response_analytics",
 }
 
 
@@ -77,6 +78,22 @@ def test_typical_session(server: MCPServer) -> None:
 
     stats = call(server, "funnel_stats")
     assert (stats["applied"], stats["responded"], stats["response_rate"]) == (1, 1, 1.0)
+
+
+def test_response_analytics_through_the_tool(server: MCPServer) -> None:
+    call(
+        server,
+        "add_application",
+        company="Acme",
+        role="Dev",
+        applied_on="2026-12-10",
+        url="https://linkedin.com/jobs/view/1",
+    )
+    stats = call(server, "response_analytics", period="month", applied_from="2026-12-01")
+    assert stats["total"]["applied"] == 1
+    assert stats["by_source"][0]["key"] == "linkedin"
+    assert stats["by_period"][0]["key"] == "2026-12-01"
+    assert stats["awaiting_reply"]["max_days"] == 8
 
 
 def test_list_applications_filters(server: MCPServer) -> None:

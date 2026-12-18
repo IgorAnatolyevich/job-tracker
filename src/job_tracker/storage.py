@@ -139,6 +139,15 @@ def _to_application(row: sqlite3.Row) -> Application:
     )
 
 
+def _to_status_change(row: sqlite3.Row) -> StatusChange:
+    return StatusChange(
+        application_id=row["application_id"],
+        changed_at=datetime.fromisoformat(row["changed_at"]),
+        from_status=Status(row["from_status"]) if row["from_status"] else None,
+        to_status=Status(row["to_status"]),
+    )
+
+
 class Storage:
     def __init__(self, path: str | Path = ":memory:", *, busy_timeout: float = 10.0) -> None:
         target = str(path)
@@ -448,15 +457,15 @@ class Storage:
             rows = self._conn.execute(
                 "SELECT * FROM status_history WHERE application_id = ? ORDER BY id", (app_id,)
             ).fetchall()
-        return [
-            StatusChange(
-                application_id=r["application_id"],
-                changed_at=datetime.fromisoformat(r["changed_at"]),
-                from_status=Status(r["from_status"]) if r["from_status"] else None,
-                to_status=Status(r["to_status"]),
-            )
-            for r in rows
-        ]
+        return [_to_status_change(r) for r in rows]
+
+    def all_history(self) -> list[StatusChange]:
+        """Every status change of every application, oldest first per application."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM status_history ORDER BY application_id, id"
+            ).fetchall()
+        return [_to_status_change(r) for r in rows]
 
     def funnel_counts(self) -> tuple[dict[str, int], int, int]:
         """Return (count per current status, sent applications, applications that got a reply).

@@ -55,6 +55,11 @@ The database lives in `~/.job-tracker/tracker.db`. Set `JOB_TRACKER_DB` to use a
 | `stale_applications` | Applied or screening with no change for N days. |
 | `set_posting_status` | Mark the posting as open, closed or unknown (stamps the check date). |
 | `funnel_stats` | Counts per status and how many applications got any reply. |
+| `response_analytics` | Reply, interview and offer rates by job board, tag and week or month sent; days to the first reply; days per stage; how long open applications have waited. |
+
+Analytics timings come from status changes recorded while tracking. Entries imported straight
+into a later status count as replies but are left out of the timings, since their history does
+not say when the reply came.
 
 ## Rules the code enforces
 
@@ -80,6 +85,7 @@ The database lives in `~/.job-tracker/tracker.db`. Set `JOB_TRACKER_DB` to use a
 ```
 server.py   MCP tools, a thin layer. Expected errors become readable tool errors.
 service.py  Business rules (transitions, duplicates, follow-ups, funnel). Takes a clock.
+analytics.py Response analytics as pure functions over applications and status history.
 storage.py  SQLite with versioned migrations (PRAGMA user_version). No ORM.
 models.py   Pydantic models and input validation.
 urls.py     URL cleaning and job-board detection.
