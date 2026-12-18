@@ -12,8 +12,9 @@ from job_tracker.errors import (
     NotAllowedError,
     NotFoundError,
 )
-from job_tracker.models import NewApplication, PostingStatus, Status
+from job_tracker.models import NewApplication, PostingStatus
 from job_tracker.service import TrackerService
+from job_tracker.statuses import Status
 from job_tracker.storage import Storage
 
 from .conftest import UTC_PLUS_2, FakeClock
@@ -87,7 +88,7 @@ def test_bulk_import_skips_bad_items_and_duplicates_inside_the_batch(
         ]
     )
     assert [a.id for a in result.created] == [1, 2]
-    assert [i for i, _ in result.skipped] == [1, 3]
+    assert [s.index for s in result.skipped] == [1, 3]
 
 
 @pytest.mark.parametrize(("value", "created"), [("false", 1), (False, 1), ("true", 2), (True, 2)])
@@ -104,7 +105,7 @@ def test_bulk_allow_duplicate_rejects_nonsense(service: TrackerService) -> None:
         [{"company": "Acme", "role": "Dev", "allow_duplicate": "maybe"}]
     )
     assert result.created == []
-    assert "allow_duplicate" in result.skipped[0][1]
+    assert "allow_duplicate" in result.skipped[0].reason
 
 
 def test_bulk_import_stores_nothing_when_something_unexpected_fails(

@@ -6,7 +6,8 @@ import pytest
 
 from job_tracker import storage as storage_module
 from job_tracker.errors import NotFoundError
-from job_tracker.models import NewApplication, PostingStatus, Status
+from job_tracker.models import NewApplication, PostingStatus
+from job_tracker.statuses import Status
 from job_tracker.storage import SCHEMA_VERSION, SchemaTooNewError, Storage
 
 from .conftest import UTC_PLUS_2

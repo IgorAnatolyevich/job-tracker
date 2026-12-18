@@ -4,20 +4,17 @@ from datetime import date, datetime
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    computed_field,
+    field_validator,
+    model_validator,
+)
 
+from .statuses import TERMINAL_STATUSES, Status
 from .urls import clean_url
-
-
-class Status(StrEnum):
-    WISHLIST = "wishlist"
-    APPLIED = "applied"
-    SCREENING = "screening"
-    INTERVIEW = "interview"
-    OFFER = "offer"
-    REJECTED = "rejected"
-    GHOSTED = "ghosted"
-    WITHDRAWN = "withdrawn"
 
 
 class PostingStatus(StrEnum):
@@ -25,46 +22,6 @@ class PostingStatus(StrEnum):
     CLOSED = "closed"
     UNKNOWN = "unknown"
 
-
-# Nothing changes once an application is rejected or withdrawn.
-TERMINAL_STATUSES = frozenset({Status.REJECTED, Status.WITHDRAWN})
-# Everything that is still worth looking at (follow-ups, reminders).
-OPEN_STATUSES = frozenset(set(Status) - TERMINAL_STATUSES)
-# Statuses that prove the company reacted to the application.
-RESPONDED_STATUSES = frozenset({Status.SCREENING, Status.INTERVIEW, Status.OFFER, Status.REJECTED})
-# Statuses that do not imply the application was sent.
-UNSENT_STATUSES = frozenset({Status.WISHLIST, Status.WITHDRAWN})
-
-# The only status changes allowed: forward through the process, or out of it. A wrong change
-# is undone (undo_status_change), never "fixed" by moving backwards, so that the history
-# stays a true record of what happened and when.
-TRANSITIONS: dict[Status, frozenset[Status]] = {
-    Status.WISHLIST: frozenset(
-        {Status.APPLIED, Status.SCREENING, Status.INTERVIEW, Status.OFFER, Status.WITHDRAWN}
-    ),
-    Status.APPLIED: frozenset(
-        {
-            Status.SCREENING,
-            Status.INTERVIEW,
-            Status.OFFER,
-            Status.REJECTED,
-            Status.GHOSTED,
-            Status.WITHDRAWN,
-        }
-    ),
-    Status.SCREENING: frozenset(
-        {Status.INTERVIEW, Status.OFFER, Status.REJECTED, Status.GHOSTED, Status.WITHDRAWN}
-    ),
-    Status.INTERVIEW: frozenset({Status.OFFER, Status.REJECTED, Status.GHOSTED, Status.WITHDRAWN}),
-    # An offer ends rejected (taken back) or withdrawn (declined).
-    Status.OFFER: frozenset({Status.REJECTED, Status.WITHDRAWN}),
-    # A late reply brings a ghosted application back into the process.
-    Status.GHOSTED: frozenset(
-        {Status.SCREENING, Status.INTERVIEW, Status.OFFER, Status.REJECTED, Status.WITHDRAWN}
-    ),
-    Status.REJECTED: frozenset(),
-    Status.WITHDRAWN: frozenset(),
-}
 
 MAX_TAGS = 20
 MAX_TAG_LENGTH = 40
@@ -184,6 +141,21 @@ class StatusChange(BaseModel):
     changed_at: datetime
     from_status: Status | None
     to_status: Status
+
+
+class SkippedItem(BaseModel):
+    index: int = Field(description="Position of the item in the list that was passed")
+    reason: str
+
+
+class ImportResult(BaseModel):
+    created: list[Application] = Field(default_factory=list)
+    skipped: list[SkippedItem] = Field(default_factory=list)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def created_count(self) -> int:
+        return len(self.created)
 
 
 class FunnelStats(BaseModel):

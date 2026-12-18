@@ -99,12 +99,15 @@ not say when the reply came.
 ## Design
 
 ```
-server.py   MCP tools, a thin layer. Expected errors become readable tool errors.
-service.py  Business rules (transitions, duplicates, follow-ups, funnel). Takes a clock.
-analytics.py Response analytics as pure functions over applications and status history.
-storage.py  SQLite with versioned migrations (PRAGMA user_version). No ORM.
-models.py   Pydantic models and input validation.
-urls.py     URL cleaning and job-board detection.
+server.py     MCP tools, a thin layer. Expected errors become readable tool errors.
+service.py    Commands and queries: checks each one against the rules, runs it in one
+              transaction, stores the result. Takes a clock.
+statuses.py   The lifecycle: statuses, the groups the rules use, the transition table.
+reminders.py  Follow-up planning and quiet applications, as pure functions.
+analytics.py  Response analytics, as pure functions over applications and status history.
+storage.py    SQLite with versioned migrations (PRAGMA user_version). No ORM.
+models.py     Pydantic models and input validation.
+urls.py       URL cleaning and job-board detection.
 ```
 
 Decisions worth knowing:

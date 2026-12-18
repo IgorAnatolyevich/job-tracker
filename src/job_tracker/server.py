@@ -13,8 +13,10 @@ from pydantic import BaseModel, ValidationError
 
 from .analytics import Period
 from .errors import TrackerError, format_validation_error
-from .models import NewApplication, PostingStatus, Status
-from .service import DEFAULT_FOLLOW_UP_DAYS, TrackerService
+from .models import NewApplication, PostingStatus
+from .reminders import DEFAULT_FOLLOW_UP_DAYS, DEFAULT_QUIET_DAYS
+from .service import TrackerService
+from .statuses import Status
 from .storage import Storage
 
 INSTRUCTIONS = """\
@@ -92,12 +94,7 @@ def build_server(service: TrackerService) -> MCPServer:
         not stop the others: the result lists what was created and what was skipped, with the
         reason. If anything unexpected fails, nothing from the batch is stored.
         """
-        result = service.add_applications(items)
-        return {
-            "created_count": len(result.created),
-            "skipped": [{"index": i, "reason": reason} for i, reason in result.skipped],
-            "created": [_dump(app) for app in result.created],
-        }
+        return _dump(service.add_applications(items))
 
     @tool
     def update_status(
@@ -190,7 +187,7 @@ def build_server(service: TrackerService) -> MCPServer:
         return [_dump(app) for app in service.follow_ups_due(within_days)]
 
     @tool
-    def stale_applications(days: int = 14) -> list[dict[str, Any]]:
+    def stale_applications(days: int = DEFAULT_QUIET_DAYS) -> list[dict[str, Any]]:
         """Applications still in applied or screening with no news for at least N days.
 
         No news means no status change since the application date or the last change.
@@ -198,7 +195,7 @@ def build_server(service: TrackerService) -> MCPServer:
         return [_dump(app) for app in service.stale_applications(days)]
 
     @tool
-    def daily_summary(quiet_days: int = 14) -> dict[str, Any]:
+    def daily_summary(quiet_days: int = DEFAULT_QUIET_DAYS) -> dict[str, Any]:
         """What needs attention today: follow-ups due (overdue included), conversations under
         way (screening, interview, offer) with days since the last news, and applications
         with no news for quiet_days or more, which may be ghosting.
@@ -210,7 +207,7 @@ def build_server(service: TrackerService) -> MCPServer:
 
     @tool
     def mark_ghosted(
-        older_than_days: int = 14, application_ids: list[int] | None = None
+        older_than_days: int = DEFAULT_QUIET_DAYS, application_ids: list[int] | None = None
     ) -> dict[str, Any]:
         """Mark applications with no news as ghosted, in two steps.
 
@@ -223,12 +220,7 @@ def build_server(service: TrackerService) -> MCPServer:
         if application_ids is None:
             candidates = service.ghost_candidates(older_than_days)
             return {"preview": True, "candidates": [_dump(q) for q in candidates]}
-        result = service.mark_ghosted(application_ids, older_than_days)
-        return {
-            "preview": False,
-            "marked": [_dump(app) for app in result.marked],
-            "skipped": [{"id": i, "reason": reason} for i, reason in result.skipped],
-        }
+        return {"preview": False, **_dump(service.mark_ghosted(application_ids, older_than_days))}
 
     @tool
     def response_analytics(

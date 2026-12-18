@@ -20,15 +20,14 @@ from typing import Self
 
 from .errors import NotFoundError
 from .models import (
-    RESPONDED_STATUSES,
     Application,
     NewApplication,
     Note,
     PostingStatus,
-    Status,
     StatusChange,
     norm_key,
 )
+from .statuses import RESPONDED_STATUSES, Status
 from .urls import detect_source
 
 _MIGRATIONS: tuple[str, ...] = (

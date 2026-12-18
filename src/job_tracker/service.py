@@ -1,117 +1,66 @@
 """Business rules. Storage knows how to save things; this layer decides what is allowed.
 
+The service orchestrates: it checks a command against the lifecycle rules (``statuses``),
+asks the pure modules (``reminders``, ``analytics``) what follows, and stores the result.
 Every command that checks something and then writes runs inside ``storage.atomic()``, so the
 check still holds when the write happens, even with concurrent tool calls.
 """
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import ValidationError
 
+from . import reminders
 from .analytics import Analytics, Period, build_analytics
 from .errors import (
     DuplicateApplicationError,
     InvalidInputError,
-    InvalidTransitionError,
     NotAllowedError,
     TrackerError,
     format_validation_error,
 )
 from .models import (
     MAX_NOTE_LENGTH,
-    OPEN_STATUSES,
-    RESPONDED_STATUSES,
-    TERMINAL_STATUSES,
-    TRANSITIONS,
-    UNSENT_STATUSES,
     Application,
     FunnelStats,
     ImportItem,
+    ImportResult,
     NewApplication,
     Note,
     PostingStatus,
-    Status,
+    SkippedItem,
     StatusChange,
+)
+from .reminders import (
+    DEFAULT_FOLLOW_UP_DAYS,
+    DEFAULT_QUIET_DAYS,
+    DailySummary,
+    GhostResult,
+    QuietApplication,
+    SkippedId,
+)
+from .statuses import (
+    ACTIVE_STATUSES,
+    GHOSTABLE_STATUSES,
+    OPEN_STATUSES,
+    RESPONDED_STATUSES,
+    TERMINAL_STATUSES,
+    UNSENT_STATUSES,
+    Status,
+    check_transition,
 )
 from .storage import Storage
 
 Clock = Callable[[], datetime]
 
 MAX_SEARCH_LIMIT = 500
-DEFAULT_FOLLOW_UP_DAYS = 7
-DEFAULT_QUIET_DAYS = 14
-
-# The next move is the company's: worth a follow-up reminder.
-WAITING_STATUSES = frozenset({Status.APPLIED, Status.SCREENING, Status.INTERVIEW, Status.OFFER})
-# Conversations already under way.
-ACTIVE_STATUSES = frozenset({Status.SCREENING, Status.INTERVIEW, Status.OFFER})
-# Statuses an application can be ghosted from.
-GHOSTABLE_STATUSES = frozenset({Status.APPLIED, Status.SCREENING, Status.INTERVIEW})
 
 
 def local_now() -> datetime:
     """Timezone-aware current time in the machine's local timezone."""
     return datetime.now().astimezone()
-
-
-@dataclass
-class ImportResult:
-    created: list[Application] = field(default_factory=list)
-    skipped: list[tuple[int, str]] = field(default_factory=list)  # (index, reason)
-
-
-class QuietApplication(BaseModel):
-    application: Application
-    last_activity: date = Field(
-        description="Last recorded status change, or the application date if none since"
-    )
-    quiet_days: int = Field(description="Days since last_activity")
-
-
-class GhostResult(BaseModel):
-    marked: list[Application]
-    skipped: list[tuple[int, str]] = Field(description="(application id, reason)")
-
-
-class DailySummary(BaseModel):
-    today: date
-    follow_ups_due: list[Application] = Field(
-        description="Open applications whose follow-up date is today or overdue"
-    )
-    active: list[QuietApplication] = Field(
-        description="Screening, interview or offer: conversations under way, quietest first"
-    )
-    going_quiet: list[QuietApplication] = Field(
-        description="Applied, screening or interview with no news for quiet_days or more; "
-        "candidates for mark_ghosted"
-    )
-    waiting_for_reply: int = Field(description="Applications in 'applied'")
-    quiet_days: int
-
-
-def _check_transition(app_id: int, current: Status, target: Status) -> None:
-    if target is current:
-        raise InvalidTransitionError(f"application {app_id} is already {target.value}")
-    allowed = TRANSITIONS[current]
-    if target in allowed:
-        return
-    if not allowed:
-        reason = "a finished application cannot change status"
-    elif target is Status.WISHLIST:
-        reason = "an application cannot go back to the wishlist"
-    elif current is Status.WISHLIST:
-        reason = "it was never sent; mark it applied first"
-    else:
-        reason = "status only moves forward"
-    options = ", ".join(sorted(s.value for s in allowed)) or "none"
-    raise InvalidTransitionError(
-        f"application {app_id} cannot go from {current.value} to {target.value}: {reason} "
-        f"(allowed: {options}). If the last change was a mistake, undo it with "
-        "undo_status_change."
-    )
 
 
 def _clean_note(text: str) -> str:
@@ -142,30 +91,11 @@ class TrackerService:
     def _today(self) -> date:
         return self._clock().date()
 
-    def _auto_follow_up(self, base: date) -> date | None:
-        """The automatic follow-up date counted from ``base``, or None when turned off."""
-        if self._follow_up_days is None:
-            return None
-        return base + timedelta(days=self._follow_up_days)
-
     def _replan_follow_up(self, app: Application, *, now: datetime) -> Application:
-        """Bring the follow-up in line with the application's (new) status.
-
-        A date the user set by hand is kept, unless the application is finished or ghosted:
-        then there is nothing to wait for and the follow-up is cleared either way. An
-        automatic date is replanned from today while the company is expected to answer, and
-        dropped otherwise.
-        """
-        manual = app.follow_up_on is not None and not app.follow_up_auto
-        if app.status in TERMINAL_STATUSES or app.status is Status.GHOSTED:
-            target, auto = None, False
-        elif manual:
-            return app
-        elif app.status not in WAITING_STATUSES:  # back on the wishlist
-            target, auto = None, False
-        else:
-            target = self._auto_follow_up(now.date())
-            auto = target is not None
+        """Store the follow-up the application should have in its (new) status."""
+        target, auto = reminders.follow_up_after_change(
+            app, today=now.date(), days=self._follow_up_days
+        )
         if (target, auto) == (app.follow_up_on, app.follow_up_auto):
             return app
         return self._storage.set_follow_up(app.id, target, now=now, auto=auto)
@@ -181,9 +111,10 @@ class TrackerService:
                 # Recorded past the wishlist without a date: it was sent no later than today.
                 new = new.model_copy(update={"applied_on": self._today()})
             auto = False
-            if new.follow_up_on is None and status in WAITING_STATUSES:
-                base = new.applied_on if status is Status.APPLIED and new.applied_on else None
-                follow_up = self._auto_follow_up(base or self._today())
+            if new.follow_up_on is None:
+                follow_up = reminders.initial_follow_up(
+                    status, new.applied_on, today=self._today(), days=self._follow_up_days
+                )
                 new = new.model_copy(update={"follow_up_on": follow_up})
                 auto = follow_up is not None
             return self._storage.add(new, now=self._clock(), follow_up_auto=auto)
@@ -220,9 +151,10 @@ class TrackerService:
                         item.to_new_application(), allow_duplicate=item.allow_duplicate
                     )
                 except ValidationError as exc:
-                    result.skipped.append((index, format_validation_error(exc)))
+                    reason = format_validation_error(exc)
+                    result.skipped.append(SkippedItem(index=index, reason=reason))
                 except TrackerError as exc:
-                    result.skipped.append((index, str(exc)))
+                    result.skipped.append(SkippedItem(index=index, reason=str(exc)))
                 else:
                     result.created.append(created)
         return result
@@ -231,7 +163,7 @@ class TrackerService:
         note_text = _clean_note(note) if note and note.strip() else None
         with self._storage.atomic():
             current = self._storage.get(app_id)
-            _check_transition(app_id, current.status, status)
+            check_transition(app_id, current.status, status)
             now = self._clock()
             sending = current.applied_on is None and status not in UNSENT_STATUSES
             applied_on = self._today() if sending else None
@@ -360,31 +292,13 @@ class TrackerService:
         )
 
     def _quiet(self, statuses: frozenset[Status], min_days: int = 0) -> list[QuietApplication]:
-        """Applications in the given statuses, by days since their last news, quietest first.
-
-        Last news is the latest recorded status change. The entry written when an application
-        is added does not count: an application imported a week after it was sent has been
-        quiet since the application date, not since the import.
-        """
-        now = self._clock()
-        today = now.date()
-        changes: dict[int, list[StatusChange]] = {}
-        for change in self._storage.all_history():
-            if change.from_status is not None:
-                changes.setdefault(change.application_id, []).append(change)
-        found = []
-        for app in self._storage.search(statuses=sorted(statuses), limit=None):
-            recorded = changes.get(app.id)
-            if recorded:
-                last = max(c.changed_at for c in recorded).astimezone(now.tzinfo).date()
-            else:
-                last = app.applied_on or app.created_at.astimezone(now.tzinfo).date()
-            quiet_days = (today - last).days
-            if quiet_days >= min_days:
-                found.append(
-                    QuietApplication(application=app, last_activity=last, quiet_days=quiet_days)
-                )
-        return sorted(found, key=lambda q: (-q.quiet_days, q.application.id))
+        """Applications in the given statuses, by days since their last news, quietest first."""
+        return reminders.quiet_applications(
+            self._storage.search(statuses=sorted(statuses), limit=None),
+            self._storage.all_history(),
+            now=self._clock(),
+            min_days=min_days,
+        )
 
     def stale_applications(self, days: int = DEFAULT_QUIET_DAYS) -> list[Application]:
         """Applied or in screening, with no news for at least N days, quietest first."""
@@ -408,15 +322,14 @@ class TrackerService:
         if not app_ids:
             raise InvalidInputError("give the ids to mark, as listed by the preview")
         marked: list[Application] = []
-        skipped: list[tuple[int, str]] = []
+        skipped: list[SkippedId] = []
         with self._storage.atomic():
             candidates = {q.application.id: q for q in self.ghost_candidates(days)}
             for app_id in dict.fromkeys(app_ids):
                 quiet = candidates.get(app_id)
                 if quiet is None:
-                    skipped.append(
-                        (app_id, f"not in applied/screening/interview with {days}+ quiet days")
-                    )
+                    reason = f"not in applied/screening/interview with {days}+ quiet days"
+                    skipped.append(SkippedId(id=app_id, reason=reason))
                     continue
                 note = f"Marked ghosted: no news for {quiet.quiet_days} days"
                 marked.append(self.change_status(app_id, Status.GHOSTED, note))

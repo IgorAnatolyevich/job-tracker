@@ -21,9 +21,9 @@ from statistics import median
 
 from pydantic import BaseModel, Field
 
-from .models import RESPONDED_STATUSES, Application, Status, StatusChange
+from .models import Application, StatusChange
+from .statuses import INTERVIEW_STATUSES, RESPONDED_STATUSES, Status
 
-INTERVIEW_STATUSES = frozenset({Status.INTERVIEW, Status.OFFER})
 NO_SOURCE = "none"
 
 

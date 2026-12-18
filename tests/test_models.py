@@ -3,14 +3,8 @@ from datetime import date
 import pytest
 from pydantic import ValidationError
 
-from job_tracker.models import (
-    OPEN_STATUSES,
-    TERMINAL_STATUSES,
-    ImportItem,
-    NewApplication,
-    Status,
-    norm_key,
-)
+from job_tracker.models import ImportItem, NewApplication, norm_key
+from job_tracker.statuses import OPEN_STATUSES, TERMINAL_STATUSES, TRANSITIONS, Status
 
 
 def test_status_defaults_to_applied_when_a_date_is_given() -> None:
@@ -102,3 +96,11 @@ def test_import_item_carries_its_duplicate_flag_separately() -> None:
 def test_status_groups_are_consistent() -> None:
     assert TERMINAL_STATUSES.isdisjoint(OPEN_STATUSES)
     assert set(Status) == TERMINAL_STATUSES | OPEN_STATUSES
+
+
+def test_the_transition_table_covers_every_status_and_ends_only_in_finished_ones() -> None:
+    assert set(TRANSITIONS) == set(Status)
+    dead_ends = {s for s, targets in TRANSITIONS.items() if not targets}
+    assert dead_ends == TERMINAL_STATUSES
+    assert all(s not in targets for s, targets in TRANSITIONS.items())
+    assert all(Status.WISHLIST not in targets for targets in TRANSITIONS.values())

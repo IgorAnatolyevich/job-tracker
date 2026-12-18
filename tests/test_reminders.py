@@ -7,9 +7,11 @@ from datetime import date, datetime
 
 import pytest
 
+from job_tracker import reminders
 from job_tracker.errors import InvalidInputError
-from job_tracker.models import NewApplication, Status
+from job_tracker.models import Application, NewApplication, PostingStatus, StatusChange
 from job_tracker.service import TrackerService
+from job_tracker.statuses import Status
 from job_tracker.storage import Storage
 
 from .conftest import UTC_PLUS_2, FakeClock
@@ -175,7 +177,7 @@ def test_mark_ghosted_marks_only_current_candidates(service: TrackerService) -> 
     result = service.mark_ghosted([quiet.id, fresh.id, replied.id, quiet.id], days=14)
 
     assert [a.id for a in result.marked] == [quiet.id]
-    assert [i for i, _ in result.skipped] == [fresh.id, replied.id]
+    assert [s.id for s in result.skipped] == [fresh.id, replied.id]
     app, notes, _ = service.details(quiet.id)
     assert app.status is Status.GHOSTED
     assert app.follow_up_on is None
@@ -226,3 +228,74 @@ def test_daily_summary(service: TrackerService, clock: FakeClock) -> None:
 def test_quiet_thresholds_must_be_positive(service: TrackerService, call) -> None:
     with pytest.raises(InvalidInputError):
         call(service)
+
+
+# -- the pure rules, without storage -----------------------------------------------------
+
+
+def _app(status: Status, follow_up_on: date | None = None, *, auto: bool = False) -> Application:
+    stamp = datetime(2026, 12, 1, 9, 0, tzinfo=UTC_PLUS_2)
+    return Application(
+        id=1,
+        company="Acme",
+        role="Dev",
+        url=None,
+        source=None,
+        applied_on=date(2026, 12, 1),
+        status=status,
+        posting_status=PostingStatus.UNKNOWN,
+        last_checked=None,
+        follow_up_on=follow_up_on,
+        follow_up_auto=auto,
+        tags=[],
+        created_at=stamp,
+        updated_at=stamp,
+    )
+
+
+TODAY = date(2026, 12, 18)
+
+
+@pytest.mark.parametrize(
+    ("app", "expected"),
+    [
+        (_app(Status.SCREENING), (date(2026, 12, 25), True)),
+        (_app(Status.SCREENING, date(2026, 12, 19), auto=True), (date(2026, 12, 25), True)),
+        (_app(Status.SCREENING, date(2026, 12, 19)), (date(2026, 12, 19), False)),
+        (_app(Status.GHOSTED, date(2026, 12, 19)), (None, False)),
+        (_app(Status.REJECTED, date(2026, 12, 19), auto=True), (None, False)),
+        (_app(Status.WISHLIST, date(2026, 12, 19), auto=True), (None, False)),
+        (_app(Status.WISHLIST, date(2026, 12, 19)), (date(2026, 12, 19), False)),
+    ],
+)
+def test_follow_up_after_change(app: Application, expected: tuple[date | None, bool]) -> None:
+    assert reminders.follow_up_after_change(app, today=TODAY, days=7) == expected
+
+
+def test_follow_up_after_change_when_turned_off() -> None:
+    assert reminders.follow_up_after_change(_app(Status.APPLIED), today=TODAY, days=None) == (
+        None,
+        False,
+    )
+
+
+def test_quiet_applications_use_the_latest_real_change() -> None:
+    app = _app(Status.SCREENING)
+    history = [
+        StatusChange(
+            application_id=1,
+            changed_at=datetime(2026, 12, 15, 9, 0, tzinfo=UTC_PLUS_2),
+            from_status=None,
+            to_status=Status.APPLIED,
+        ),
+        StatusChange(
+            application_id=1,
+            changed_at=datetime(2026, 12, 8, 9, 0, tzinfo=UTC_PLUS_2),
+            from_status=Status.APPLIED,
+            to_status=Status.SCREENING,
+        ),
+    ]
+    now = datetime(2026, 12, 18, 12, 0, tzinfo=UTC_PLUS_2)
+    [quiet] = reminders.quiet_applications([app], history, now=now)
+    assert (quiet.last_activity, quiet.quiet_days) == (date(2026, 12, 8), 10)
+    assert reminders.quiet_applications([app], history, now=now, min_days=11) == []

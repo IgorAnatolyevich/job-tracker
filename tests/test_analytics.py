@@ -4,8 +4,9 @@ import pytest
 
 from job_tracker.analytics import Period
 from job_tracker.errors import InvalidInputError
-from job_tracker.models import NewApplication, Status
+from job_tracker.models import NewApplication
 from job_tracker.service import TrackerService
+from job_tracker.statuses import Status
 
 from .conftest import UTC_PLUS_2, FakeClock
 
