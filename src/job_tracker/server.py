@@ -14,7 +14,7 @@ from pydantic import BaseModel, ValidationError
 from .analytics import Period
 from .errors import TrackerError, format_validation_error
 from .models import NewApplication, PostingStatus, Status
-from .service import TrackerService
+from .service import DEFAULT_FOLLOW_UP_DAYS, TrackerService
 from .storage import Storage
 
 INSTRUCTIONS = """\
@@ -24,6 +24,8 @@ Statuses: wishlist, applied, screening, interview, offer, rejected, ghosted, wit
 rejected and withdrawn are final. Dates use YYYY-MM-DD. Company and role together identify
 an application; adding the same pair twice is refused unless allow_duplicate is true.
 To import a pasted list of applications, call add_applications once with all of them.
+Sending an application or moving it forward plans a follow-up automatically.
+For "what should I do today", call daily_summary.
 """
 
 
@@ -173,8 +175,44 @@ def build_server(service: TrackerService) -> MCPServer:
 
     @tool
     def stale_applications(days: int = 14) -> list[dict[str, Any]]:
-        """Applications still in applied or screening with no change for at least N days."""
+        """Applications still in applied or screening with no news for at least N days.
+
+        No news means no status change since the application date or the last change.
+        """
         return [_dump(app) for app in service.stale_applications(days)]
+
+    @tool
+    def daily_summary(quiet_days: int = 14) -> dict[str, Any]:
+        """What needs attention today: follow-ups due (overdue included), conversations under
+        way (screening, interview, offer) with days since the last news, and applications
+        with no news for quiet_days or more, which may be ghosting.
+
+        Pick quiet_days from the data when it helps: response_analytics shows how many days
+        replies usually take.
+        """
+        return _dump(service.daily_summary(quiet_days))
+
+    @tool
+    def mark_ghosted(
+        older_than_days: int = 14, application_ids: list[int] | None = None
+    ) -> dict[str, Any]:
+        """Mark applications with no news as ghosted, in two steps.
+
+        Without application_ids it changes nothing and lists the candidates: applied,
+        screening or interview with no news for older_than_days or more. Show them to the
+        user, then call again with the ids they agreed to. Ids that are no longer candidates
+        are skipped with a reason. Each marked application gets a note and loses its
+        follow-up date; ghosted is not final, a late reply can still move it on.
+        """
+        if application_ids is None:
+            candidates = service.ghost_candidates(older_than_days)
+            return {"preview": True, "candidates": [_dump(q) for q in candidates]}
+        result = service.mark_ghosted(application_ids, older_than_days)
+        return {
+            "preview": False,
+            "marked": [_dump(app) for app in result.marked],
+            "skipped": [{"id": i, "reason": reason} for i, reason in result.skipped],
+        }
 
     @tool
     def response_analytics(
@@ -207,8 +245,24 @@ def default_db_path() -> Path:
     return Path(override) if override else Path.home() / ".job-tracker" / "tracker.db"
 
 
+def follow_up_days_from_env() -> int | None:
+    """JOB_TRACKER_FOLLOW_UP_DAYS: days until the automatic follow-up; 0 turns it off."""
+    raw = os.environ.get("JOB_TRACKER_FOLLOW_UP_DAYS")
+    if raw is None or not raw.strip():
+        return DEFAULT_FOLLOW_UP_DAYS
+    try:
+        days = int(raw)
+    except ValueError:
+        raise SystemExit(
+            f"JOB_TRACKER_FOLLOW_UP_DAYS must be a whole number, got {raw!r}"
+        ) from None
+    if days < 0:
+        raise SystemExit("JOB_TRACKER_FOLLOW_UP_DAYS must not be negative")
+    return days or None
+
+
 def main() -> None:
-    service = TrackerService(Storage(default_db_path()))
+    service = TrackerService(Storage(default_db_path()), follow_up_days=follow_up_days_from_env())
     build_server(service).run("stdio")
 
 

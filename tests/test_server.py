@@ -8,7 +8,7 @@ import pytest
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from job_tracker.server import build_server, default_db_path
+from job_tracker.server import build_server, default_db_path, follow_up_days_from_env
 from job_tracker.service import TrackerService
 
 EXPECTED_TOOLS = {
@@ -25,6 +25,8 @@ EXPECTED_TOOLS = {
     "funnel_stats",
     "response_analytics",
     "set_reply_date",
+    "daily_summary",
+    "mark_ghosted",
 }
 
 
@@ -113,6 +115,47 @@ def test_set_reply_date_accepts_an_email_timestamp(server: MCPServer) -> None:
     assert result["history"][1]["changed_at"] == "2026-12-14T06:00:08Z"
     stats = call(server, "response_analytics")
     assert stats["first_response_days"]["max_days"] == 1
+
+
+def test_mark_ghosted_previews_before_changing_anything(server: MCPServer) -> None:
+    app = call(server, "add_application", company="Quiet", role="Dev", applied_on="2026-12-01")
+    preview = call(server, "mark_ghosted")
+    assert preview["preview"] is True
+    assert [c["application"]["id"] for c in preview["candidates"]] == [app["id"]]
+    assert (
+        call(server, "get_application", application_id=app["id"])["application"]["status"]
+        == "applied"
+    )
+
+    result = call(server, "mark_ghosted", application_ids=[app["id"], 999])
+    assert [a["status"] for a in result["marked"]] == ["ghosted"]
+    assert [s["id"] for s in result["skipped"]] == [999]
+
+
+def test_daily_summary_through_the_tool(server: MCPServer) -> None:
+    call(server, "add_application", company="Old", role="Dev", applied_on="2026-12-01")
+    summary = call(server, "daily_summary", quiet_days=10)
+    assert summary["today"] == "2026-12-18"
+    assert [a["company"] for a in summary["follow_ups_due"]] == ["Old"]
+    assert summary["going_quiet"][0]["quiet_days"] == 17
+
+
+@pytest.mark.parametrize(("raw", "expected"), [(None, 7), ("", 7), ("3", 3), ("0", None)])
+def test_follow_up_days_from_environment(
+    monkeypatch: pytest.MonkeyPatch, raw: str | None, expected: int | None
+) -> None:
+    if raw is None:
+        monkeypatch.delenv("JOB_TRACKER_FOLLOW_UP_DAYS", raising=False)
+    else:
+        monkeypatch.setenv("JOB_TRACKER_FOLLOW_UP_DAYS", raw)
+    assert follow_up_days_from_env() == expected
+
+
+@pytest.mark.parametrize("raw", ["soon", "-1"])
+def test_bad_follow_up_days_stop_the_server(monkeypatch: pytest.MonkeyPatch, raw: str) -> None:
+    monkeypatch.setenv("JOB_TRACKER_FOLLOW_UP_DAYS", raw)
+    with pytest.raises(SystemExit, match="JOB_TRACKER_FOLLOW_UP_DAYS"):
+        follow_up_days_from_env()
 
 
 def test_list_applications_filters(server: MCPServer) -> None:

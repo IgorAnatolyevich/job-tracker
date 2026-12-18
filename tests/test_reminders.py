@@ -1,0 +1,206 @@
+"""Automatic follow-ups, quiet applications, ghosting and the daily summary.
+
+The clock starts on Friday 18 December 2026 (see conftest).
+"""
+
+from datetime import date, datetime
+
+import pytest
+
+from job_tracker.errors import InvalidInputError
+from job_tracker.models import NewApplication, Status
+from job_tracker.service import TrackerService
+from job_tracker.storage import Storage
+
+from .conftest import UTC_PLUS_2, FakeClock
+
+
+def add(service: TrackerService, company: str = "Acme", **fields: object):
+    return service.add_application(NewApplication(company=company, role="Dev", **fields))
+
+
+# -- automatic follow-ups ----------------------------------------------------------------
+
+
+def test_sending_plans_a_follow_up_a_week_after_the_application_date(
+    service: TrackerService,
+) -> None:
+    assert add(service, applied_on=date(2026, 12, 15)).follow_up_on == date(2026, 12, 22)
+
+
+def test_an_old_application_gets_an_overdue_follow_up(service: TrackerService) -> None:
+    app = add(service, applied_on=date(2026, 12, 1))
+    assert app.follow_up_on == date(2026, 12, 8)
+    assert [a.id for a in service.follow_ups_due()] == [app.id]
+
+
+def test_an_explicit_follow_up_wins(service: TrackerService) -> None:
+    app = add(service, applied_on=date(2026, 12, 15), follow_up_on=date(2026, 12, 30))
+    assert app.follow_up_on == date(2026, 12, 30)
+
+
+@pytest.mark.parametrize("status", [Status.WISHLIST, Status.REJECTED, Status.GHOSTED])
+def test_nothing_to_follow_up_for_these(service: TrackerService, status: Status) -> None:
+    assert add(service, status=status).follow_up_on is None
+
+
+def test_a_conversation_entered_at_creation_is_followed_up_from_today(
+    service: TrackerService,
+) -> None:
+    app = add(service, applied_on=date(2026, 12, 1), status=Status.SCREENING)
+    assert app.follow_up_on == date(2026, 12, 25)
+
+
+def test_leaving_the_wishlist_plans_a_follow_up(service: TrackerService) -> None:
+    app = add(service)
+    assert service.change_status(app.id, Status.APPLIED).follow_up_on == date(2026, 12, 25)
+
+
+def test_moving_forward_moves_the_follow_up(service: TrackerService, clock: FakeClock) -> None:
+    app = add(service, applied_on=date(2026, 12, 15))
+    clock.advance(days=2)
+    updated = service.change_status(app.id, Status.INTERVIEW)
+    assert updated.follow_up_on == date(2026, 12, 27)
+
+
+def test_a_later_planned_follow_up_is_kept(service: TrackerService) -> None:
+    app = add(service, applied_on=date(2026, 12, 15))
+    service.set_follow_up(app.id, date(2027, 1, 15))
+    assert service.change_status(app.id, Status.SCREENING).follow_up_on == date(2027, 1, 15)
+
+
+@pytest.mark.parametrize("status", [Status.GHOSTED, Status.REJECTED, Status.WITHDRAWN])
+def test_ghosting_or_finishing_clears_the_follow_up(
+    service: TrackerService, status: Status
+) -> None:
+    app = add(service, applied_on=date(2026, 12, 15))
+    assert service.change_status(app.id, status).follow_up_on is None
+
+
+def test_a_ghosted_application_can_still_get_a_nudge(service: TrackerService) -> None:
+    app = add(service, applied_on=date(2026, 12, 1))
+    service.change_status(app.id, Status.GHOSTED)
+    assert service.set_follow_up(app.id, date(2026, 12, 21)).follow_up_on == date(2026, 12, 21)
+
+
+@pytest.mark.parametrize("days", [None, 0])
+def test_automatic_follow_ups_can_be_turned_off(
+    storage: Storage, clock: FakeClock, days: int | None
+) -> None:
+    service = TrackerService(storage, clock, follow_up_days=days)
+    app = add(service, applied_on=date(2026, 12, 15))
+    assert app.follow_up_on is None
+    assert service.change_status(app.id, Status.SCREENING).follow_up_on is None
+
+
+def test_the_follow_up_delay_is_configurable(storage: Storage, clock: FakeClock) -> None:
+    service = TrackerService(storage, clock, follow_up_days=3)
+    assert add(service, applied_on=date(2026, 12, 15)).follow_up_on == date(2026, 12, 18)
+
+
+# -- quiet applications ------------------------------------------------------------------
+
+
+def test_quiet_time_counts_from_the_application_date_not_the_import(
+    service: TrackerService,
+) -> None:
+    """Added today, sent on the 1st: it has been quiet for 17 days."""
+    app = add(service, applied_on=date(2026, 12, 1))
+    [quiet] = service.ghost_candidates(days=14)
+    assert (quiet.application.id, quiet.last_activity, quiet.quiet_days) == (
+        app.id,
+        date(2026, 12, 1),
+        17,
+    )
+
+
+def test_a_status_change_is_news(service: TrackerService, clock: FakeClock) -> None:
+    app = add(service, applied_on=date(2026, 12, 1))
+    service.change_status(app.id, Status.SCREENING)
+    assert service.ghost_candidates(days=14) == []
+    clock.advance(days=14)
+    assert [q.quiet_days for q in service.ghost_candidates(days=14)] == [14]
+
+
+def test_a_recorded_reply_date_is_news(service: TrackerService) -> None:
+    app = add(service, applied_on=date(2026, 12, 1), status=Status.SCREENING)
+    service.set_reply_date(app.id, datetime(2026, 12, 10, 9, 0, tzinfo=UTC_PLUS_2))
+    [quiet] = service.ghost_candidates(days=1)
+    assert quiet.last_activity == date(2026, 12, 10)
+
+
+def test_candidates_are_quietest_first_and_skip_offers_and_finished(
+    service: TrackerService,
+) -> None:
+    add(service, "Older", applied_on=date(2026, 11, 20))
+    add(service, "Newer", applied_on=date(2026, 12, 1))
+    add(service, "Fresh", applied_on=date(2026, 12, 17))
+    add(service, "Offer", applied_on=date(2026, 11, 1), status=Status.OFFER)
+    add(service, "Rejected", applied_on=date(2026, 11, 1), status=Status.REJECTED)
+    names = [q.application.company for q in service.ghost_candidates(days=14)]
+    assert names == ["Older", "Newer"]
+
+
+# -- mark_ghosted ------------------------------------------------------------------------
+
+
+def test_mark_ghosted_marks_only_current_candidates(service: TrackerService) -> None:
+    quiet = add(service, "Quiet", applied_on=date(2026, 12, 1))
+    fresh = add(service, "Fresh", applied_on=date(2026, 12, 17))
+    replied = add(service, "Replied", applied_on=date(2026, 12, 1))
+    service.change_status(replied.id, Status.SCREENING)  # news arrived after the preview
+
+    result = service.mark_ghosted([quiet.id, fresh.id, replied.id, quiet.id], days=14)
+
+    assert [a.id for a in result.marked] == [quiet.id]
+    assert [i for i, _ in result.skipped] == [fresh.id, replied.id]
+    app, notes, _ = service.details(quiet.id)
+    assert app.status is Status.GHOSTED
+    assert app.follow_up_on is None
+    assert notes[0].text == "Marked ghosted: no news for 17 days"
+
+
+def test_mark_ghosted_needs_explicit_ids(service: TrackerService) -> None:
+    with pytest.raises(InvalidInputError, match="ids"):
+        service.mark_ghosted([])
+
+
+def test_a_ghosted_application_can_come_back(service: TrackerService) -> None:
+    app = add(service, applied_on=date(2026, 12, 1))
+    service.mark_ghosted([app.id])
+    assert service.change_status(app.id, Status.INTERVIEW).status is Status.INTERVIEW
+
+
+# -- daily summary -----------------------------------------------------------------------
+
+
+def test_daily_summary(service: TrackerService, clock: FakeClock) -> None:
+    clock.now = datetime(2026, 12, 10, 12, 0, tzinfo=UTC_PLUS_2)
+    interview = add(service, "Interview", applied_on=date(2026, 12, 1))
+    service.change_status(interview.id, Status.INTERVIEW)  # news on the 10th
+    clock.now = datetime(2026, 12, 18, 12, 0, tzinfo=UTC_PLUS_2)
+    old = add(service, "Old", applied_on=date(2026, 11, 20))  # quiet 28 days
+    due = add(service, "Due", applied_on=date(2026, 12, 11))  # follow-up on the 18th
+    add(service, "Fresh", applied_on=date(2026, 12, 17))
+    add(service, "Wish")
+
+    summary = service.daily_summary(quiet_days=14)
+
+    assert summary.today == date(2026, 12, 18)
+    # by date: Old on 27 Nov, Interview on the 17th (a week after the interview), Due on the 18th
+    assert [a.id for a in summary.follow_ups_due] == [old.id, interview.id, due.id]
+    assert [(q.application.id, q.quiet_days) for q in summary.active] == [(interview.id, 8)]
+    assert [q.application.id for q in summary.going_quiet] == [old.id]
+    assert summary.waiting_for_reply == 3
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda s: s.daily_summary(quiet_days=0),
+        lambda s: s.ghost_candidates(days=0),
+    ],
+)
+def test_quiet_thresholds_must_be_positive(service: TrackerService, call) -> None:
+    with pytest.raises(InvalidInputError):
+        call(service)

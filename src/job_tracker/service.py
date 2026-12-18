@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from .analytics import Analytics, Period, build_analytics
 from .errors import (
@@ -41,6 +41,15 @@ from .storage import Storage
 Clock = Callable[[], datetime]
 
 MAX_SEARCH_LIMIT = 500
+DEFAULT_FOLLOW_UP_DAYS = 7
+DEFAULT_QUIET_DAYS = 14
+
+# The next move is the company's: worth a follow-up reminder.
+WAITING_STATUSES = frozenset({Status.APPLIED, Status.SCREENING, Status.INTERVIEW, Status.OFFER})
+# Conversations already under way.
+ACTIVE_STATUSES = frozenset({Status.SCREENING, Status.INTERVIEW, Status.OFFER})
+# Statuses an application can be ghosted from.
+GHOSTABLE_STATUSES = frozenset({Status.APPLIED, Status.SCREENING, Status.INTERVIEW})
 
 
 def local_now() -> datetime:
@@ -54,6 +63,35 @@ class ImportResult:
     skipped: list[tuple[int, str]] = field(default_factory=list)  # (index, reason)
 
 
+class QuietApplication(BaseModel):
+    application: Application
+    last_activity: date = Field(
+        description="Last recorded status change, or the application date if none since"
+    )
+    quiet_days: int = Field(description="Days since last_activity")
+
+
+class GhostResult(BaseModel):
+    marked: list[Application]
+    skipped: list[tuple[int, str]] = Field(description="(application id, reason)")
+
+
+class DailySummary(BaseModel):
+    today: date
+    follow_ups_due: list[Application] = Field(
+        description="Open applications whose follow-up date is today or overdue"
+    )
+    active: list[QuietApplication] = Field(
+        description="Screening, interview or offer: conversations under way, quietest first"
+    )
+    going_quiet: list[QuietApplication] = Field(
+        description="Applied, screening or interview with no news for quiet_days or more; "
+        "candidates for mark_ghosted"
+    )
+    waiting_for_reply: int = Field(description="Applications in 'applied'")
+    quiet_days: int
+
+
 def _clean_note(text: str) -> str:
     cleaned = text.strip()
     if not cleaned:
@@ -64,12 +102,30 @@ def _clean_note(text: str) -> str:
 
 
 class TrackerService:
-    def __init__(self, storage: Storage, clock: Clock = local_now) -> None:
+    def __init__(
+        self,
+        storage: Storage,
+        clock: Clock = local_now,
+        *,
+        follow_up_days: int | None = DEFAULT_FOLLOW_UP_DAYS,
+    ) -> None:
+        """``follow_up_days``: plan a follow-up this many days after an application is sent or
+        moves forward. ``None`` or 0 turns automatic follow-ups off."""
+        if follow_up_days is not None and follow_up_days < 0:
+            raise ValueError("follow_up_days must not be negative")
         self._storage = storage
         self._clock = clock
+        self._follow_up_days = follow_up_days or None
 
     def _today(self) -> date:
         return self._clock().date()
+
+    def _planned_follow_up(self, base: date, existing: date | None) -> date | None:
+        """The automatic follow-up date, unless a later one is already planned."""
+        if self._follow_up_days is None:
+            return existing
+        planned = base + timedelta(days=self._follow_up_days)
+        return existing if existing is not None and existing > planned else planned
 
     # -- commands ------------------------------------------------------------------------
 
@@ -77,9 +133,14 @@ class TrackerService:
         with self._storage.atomic():
             if not allow_duplicate:
                 self._refuse_duplicates(new)
-            if new.applied_on is None and new.resolved_status not in UNSENT_STATUSES:
+            status = new.resolved_status
+            if new.applied_on is None and status not in UNSENT_STATUSES:
                 # Recorded past the wishlist without a date: it was sent no later than today.
                 new = new.model_copy(update={"applied_on": self._today()})
+            if new.follow_up_on is None and status in WAITING_STATUSES:
+                base = new.applied_on if status is Status.APPLIED and new.applied_on else None
+                follow_up = self._planned_follow_up(base or self._today(), None)
+                new = new.model_copy(update={"follow_up_on": follow_up})
             return self._storage.add(new, now=self._clock())
 
     def _refuse_duplicates(self, new: NewApplication) -> None:
@@ -144,8 +205,12 @@ class TrackerService:
             sending = current.applied_on is None and status not in UNSENT_STATUSES
             applied_on = self._today() if sending else None
             updated = self._storage.set_status(app_id, status, now=now, applied_on=applied_on)
-            if status in TERMINAL_STATUSES and updated.follow_up_on is not None:
-                updated = self._storage.set_follow_up(app_id, None, now=now)
+            if status in WAITING_STATUSES:
+                follow_up = self._planned_follow_up(self._today(), updated.follow_up_on)
+            else:  # finished or ghosted: nothing to wait for (a nudge can be set explicitly)
+                follow_up = None
+            if follow_up != updated.follow_up_on:
+                updated = self._storage.set_follow_up(app_id, follow_up, now=now)
             if note_text:
                 self._storage.add_note(app_id, note_text, now=now)
             return updated
@@ -244,13 +309,80 @@ class TrackerService:
             statuses=sorted(OPEN_STATUSES), follow_up_on_or_before=horizon, limit=None
         )
 
-    def stale_applications(self, days: int = 14) -> list[Application]:
-        """Applied or in screening, with no status change for at least N days."""
+    def _quiet(self, statuses: frozenset[Status], min_days: int = 0) -> list[QuietApplication]:
+        """Applications in the given statuses, by days since their last news, quietest first.
+
+        Last news is the latest recorded status change. The entry written when an application
+        is added does not count: an application imported a week after it was sent has been
+        quiet since the application date, not since the import.
+        """
+        now = self._clock()
+        today = now.date()
+        changes: dict[int, list[StatusChange]] = {}
+        for change in self._storage.all_history():
+            if change.from_status is not None:
+                changes.setdefault(change.application_id, []).append(change)
+        found = []
+        for app in self._storage.search(statuses=sorted(statuses), limit=None):
+            recorded = changes.get(app.id)
+            if recorded:
+                last = max(c.changed_at for c in recorded).astimezone(now.tzinfo).date()
+            else:
+                last = app.applied_on or app.created_at.astimezone(now.tzinfo).date()
+            quiet_days = (today - last).days
+            if quiet_days >= min_days:
+                found.append(
+                    QuietApplication(application=app, last_activity=last, quiet_days=quiet_days)
+                )
+        return sorted(found, key=lambda q: (-q.quiet_days, q.application.id))
+
+    def stale_applications(self, days: int = DEFAULT_QUIET_DAYS) -> list[Application]:
+        """Applied or in screening, with no news for at least N days, quietest first."""
         if days < 1:
             raise InvalidInputError("days must be at least 1")
-        cutoff = self._clock() - timedelta(days=days)
-        return self._storage.stale(
-            [Status.APPLIED, Status.SCREENING], last_change_on_or_before=cutoff
+        quiet = self._quiet(frozenset({Status.APPLIED, Status.SCREENING}), days)
+        return [q.application for q in quiet]
+
+    def ghost_candidates(self, days: int = DEFAULT_QUIET_DAYS) -> list[QuietApplication]:
+        """Applied, screening or interview with no news for at least N days."""
+        if days < 1:
+            raise InvalidInputError("days must be at least 1")
+        return self._quiet(GHOSTABLE_STATUSES, days)
+
+    def mark_ghosted(self, app_ids: Sequence[int], days: int = DEFAULT_QUIET_DAYS) -> GhostResult:
+        """Mark the given applications ghosted, if they are still quiet for N days.
+
+        Ids that are no longer candidates (a reply came, a status changed) are skipped with a
+        reason, so a list taken from ghost_candidates a while ago is safe to pass.
+        """
+        if not app_ids:
+            raise InvalidInputError("give the ids to mark, as listed by the preview")
+        marked: list[Application] = []
+        skipped: list[tuple[int, str]] = []
+        with self._storage.atomic():
+            candidates = {q.application.id: q for q in self.ghost_candidates(days)}
+            for app_id in dict.fromkeys(app_ids):
+                quiet = candidates.get(app_id)
+                if quiet is None:
+                    skipped.append(
+                        (app_id, f"not in applied/screening/interview with {days}+ quiet days")
+                    )
+                    continue
+                note = f"Marked ghosted: no news for {quiet.quiet_days} days"
+                marked.append(self.change_status(app_id, Status.GHOSTED, note))
+        return GhostResult(marked=marked, skipped=skipped)
+
+    def daily_summary(self, quiet_days: int = DEFAULT_QUIET_DAYS) -> DailySummary:
+        """What needs attention today."""
+        if quiet_days < 1:
+            raise InvalidInputError("quiet_days must be at least 1")
+        return DailySummary(
+            today=self._today(),
+            follow_ups_due=self.follow_ups_due(),
+            active=self._quiet(ACTIVE_STATUSES),
+            going_quiet=self.ghost_candidates(quiet_days),
+            waiting_for_reply=len(self._storage.search(statuses=[Status.APPLIED], limit=None)),
+            quiet_days=quiet_days,
         )
 
     def analytics(

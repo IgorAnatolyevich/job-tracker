@@ -443,7 +443,7 @@ def test_a_follow_up_can_be_cleared(service: TrackerService) -> None:
 def test_stale_applications_wait_for_the_threshold(
     service: TrackerService, clock: FakeClock
 ) -> None:
-    applied(service, "Acme")
+    add(service, "Acme", applied_on=date(2026, 12, 18))
     assert service.stale_applications(days=14) == []
     clock.advance(days=13)
     assert service.stale_applications(days=14) == []

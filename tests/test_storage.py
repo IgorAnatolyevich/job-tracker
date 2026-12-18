@@ -168,20 +168,6 @@ class TestSearch:
         assert [a.id for a in found] == [2, 3]
 
 
-def test_stale_uses_the_latest_status_change(storage: Storage) -> None:
-    old = storage.add(
-        make("Old", "Dev", applied_on=date(2026, 11, 1)), now=NOW - timedelta(days=30)
-    )
-    fresh = storage.add(
-        make("Fresh", "Dev", applied_on=date(2026, 12, 17)), now=NOW - timedelta(days=1)
-    )
-    cutoff = NOW - timedelta(days=14)
-    stale = storage.stale([Status.APPLIED], last_change_on_or_before=cutoff)
-    assert [a.id for a in stale] == [old.id]
-    assert fresh.id not in [a.id for a in stale]
-    assert storage.stale([], last_change_on_or_before=cutoff) == []
-
-
 def test_funnel_counts(storage: Storage) -> None:
     for i in range(3):
         storage.add(make(f"C{i}", "Dev", applied_on=date(2026, 12, 10)), now=NOW)

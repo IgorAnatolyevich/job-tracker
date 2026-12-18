@@ -52,7 +52,10 @@ The database lives in `~/.job-tracker/tracker.db`. Set `JOB_TRACKER_DB` to use a
 | `get_application` | One application with its notes and status history. |
 | `list_applications` | Filter by status, company, tag, posting status. Newest first. |
 | `set_follow_up` / `follow_ups_due` | Plan follow-ups and list what is due (overdue included). |
-| `stale_applications` | Applied or screening with no change for N days. |
+| `daily_summary` | What needs attention today: follow-ups due, conversations under way, applications going quiet. |
+| `mark_ghosted` | Lists applications with no news for N days; called again with the chosen ids, marks them ghosted. |
+| `stale_applications` | Applied or screening with no news for N days. |
+| `set_reply_date` | Record when the company replied, for an application added already answered (e.g. imported). |
 | `set_posting_status` | Mark the posting as open, closed or unknown (stamps the check date). |
 | `funnel_stats` | Counts per status and how many applications got any reply. |
 | `response_analytics` | Reply, interview and offer rates by job board, tag and week or month sent; days to the first reply; days per stage; how long open applications have waited. |
@@ -66,13 +69,19 @@ not say when the reply came.
 - Statuses: `wishlist`, `applied`, `screening`, `interview`, `offer`, `rejected`, `ghosted`, `withdrawn`.
 - `rejected` and `withdrawn` are final. `ghosted` is not: companies do answer late.
   A finished application has no follow-up date: finishing clears it, and setting one is refused.
+- Follow-ups plan themselves: sending an application, or moving it to screening, interview or
+  offer, sets the follow-up a week later (counted from the application date when it is sent),
+  unless a later one is already planned. Ghosting clears it. Set `JOB_TRACKER_FOLLOW_UP_DAYS`
+  to change the week, or to `0` to turn this off.
+- "No news" counts from the last recorded status change, or from the application date if there
+  was none since: an application imported a week after it was sent has been quiet for a week.
 - An application cannot go back to the wishlist. A wishlist entry must be applied before it can be
   `rejected` or `ghosted`; withdrawing it means it was never sent.
 - An application date means the application was sent. Leaving the wishlist (except by
   withdrawing) sets it to today, and so does adding an entry past the wishlist without a date.
-- Company + role identify an application (case and spacing insensitive; the Cyrillic letters "yo" and "ye" count as one). The same
-  posting URL under another name is a duplicate too. Duplicates are refused unless
-  `allow_duplicate` is set.
+- Company + role identify an application (case and spacing insensitive; the Cyrillic letters
+  "yo" and "ye" count as one). The same posting URL under another name is a duplicate too.
+  Duplicates are refused unless `allow_duplicate` is set.
 - Job links are cleaned on the way in: tracking parameters are removed, LinkedIn links are reduced
   to the posting itself, identifying parameters such as Greenhouse's `gh_jid` are kept.
 - The response rate is replies / sent applications. An application counts as answered if it
@@ -125,4 +134,7 @@ client is running `job-tracker-mcp.exe`. Close the client or use `uv run --no-sy
 - [ ] Date and status normalization for pasted lists (relative dates such as "2 weeks ago",
       status names in other languages)
 - [ ] Read-only web view for phones
-- [ ] CI (GitHub Actions)
+- [x] CI (GitHub Actions): tests, lint, formatting and types on Linux and Windows
+- [x] Automatic follow-ups, daily summary, `mark_ghosted`
+- [ ] Interviews as events (date, type, people), "what's on this week"
+- [ ] Keep the posting text and salary range when adding an application

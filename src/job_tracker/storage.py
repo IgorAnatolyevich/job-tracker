@@ -417,26 +417,6 @@ class Storage:
             rows = self._conn.execute(sql, (*params, -1 if limit is None else limit)).fetchall()
         return [_to_application(row) for row in rows]
 
-    def stale(
-        self, statuses: Sequence[Status], *, last_change_on_or_before: datetime
-    ) -> list[Application]:
-        """Applications in the given statuses whose last status change is at or before a moment."""
-        if not statuses:
-            return []
-        sql = f"""
-            SELECT a.* FROM applications a
-            WHERE a.status IN ({_placeholders(len(statuses))})
-              AND (
-                SELECT MAX(h.changed_at) FROM status_history h WHERE h.application_id = a.id
-              ) <= ?
-            ORDER BY a.applied_on, a.id
-        """  # noqa: S608
-        with self._lock:
-            rows = self._conn.execute(
-                sql, (*(s.value for s in statuses), _ts(last_change_on_or_before))
-            ).fetchall()
-        return [_to_application(row) for row in rows]
-
     def notes(self, app_id: int) -> list[Note]:
         with self._lock:
             rows = self._conn.execute(
