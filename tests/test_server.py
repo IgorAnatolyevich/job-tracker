@@ -22,8 +22,6 @@ EXPECTED_TOOLS = {
     "set_follow_up",
     "set_posting_status",
     "follow_ups_due",
-    "stale_applications",
-    "funnel_stats",
     "response_analytics",
     "set_reply_date",
     "daily_summary",
@@ -80,8 +78,9 @@ def test_typical_session(server: MCPServer) -> None:
     assert [n["text"] for n in details["notes"]] == ["HR call 13:00"]
     assert [h["to_status"] for h in details["history"]] == ["applied", "screening"]
 
-    stats = call(server, "funnel_stats")
-    assert (stats["applied"], stats["responded"], stats["response_rate"]) == (1, 1, 1.0)
+    stats = call(server, "response_analytics")
+    assert (stats["total"]["applied"], stats["total"]["responded"]) == (1, 1)
+    assert stats["by_status"] == {"screening": 1}
 
 
 def test_response_analytics_through_the_tool(server: MCPServer) -> None:
@@ -209,7 +208,7 @@ def test_bulk_import_parses_allow_duplicate_and_accepts_null_tags(server: MCPSer
         ("add_application", {"company": "", "role": "Dev"}, "company"),
         ("add_note", {"application_id": 99, "text": "hi"}, "not found"),
         ("list_applications", {"limit": 0}, "limit"),
-        ("stale_applications", {"days": 0}, "days"),
+        ("daily_summary", {"quiet_days": 0}, "quiet_days"),
     ],
 )
 def test_expected_failures_reach_the_client_with_a_readable_message(
@@ -235,3 +234,14 @@ def test_database_path_can_be_overridden_by_environment(
     assert default_db_path() == tmp_path / "custom.db"
     monkeypatch.delenv("JOB_TRACKER_DB")
     assert default_db_path() == Path.home() / ".job-tracker" / "tracker.db"
+
+
+def test_bulk_import_advertises_the_item_fields(server: MCPServer) -> None:
+    tools = {t.name: t for t in asyncio.run(server.list_tools())}
+    item = tools["add_applications"].input_schema["properties"]["items"]["items"]
+    assert {"company", "role", "url", "applied_on", "status", "allow_duplicate"} <= set(
+        item["properties"]
+    )
+    assert set(item["required"]) == {"company", "role"}
+    assert "$ref" not in str(item)  # self-contained: no dangling references
+    assert "interview" in str(item["properties"]["status"])

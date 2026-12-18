@@ -169,24 +169,6 @@ class TestSearch:
         assert [a.id for a in found] == [2, 3]
 
 
-def test_funnel_counts(storage: Storage) -> None:
-    for i in range(3):
-        storage.add(make(f"C{i}", "Dev", applied_on=date(2026, 12, 10)), now=NOW)
-    storage.add(make("Wish", "Dev"), now=NOW)
-    storage.set_status(1, Status.REJECTED, now=NOW)
-    storage.set_status(2, Status.GHOSTED, now=NOW)
-    by_status, applied, responded = storage.funnel_counts()
-    assert by_status == {"applied": 1, "rejected": 1, "ghosted": 1, "wishlist": 1}
-    assert (applied, responded) == (3, 1)
-
-
-def test_funnel_counts_only_applications_with_a_date_as_sent(storage: Storage) -> None:
-    storage.add(make("Sent", "Dev", applied_on=date(2026, 12, 10)), now=NOW)
-    storage.add(make("Never sent", "Dev", status=Status.WITHDRAWN), now=NOW)
-    _, applied, _ = storage.funnel_counts()
-    assert applied == 1
-
-
 def test_find_by_url(storage: Storage) -> None:
     created = storage.add(make(url="https://linkedin.com/jobs/view/7?trk=x"), now=NOW)
     assert storage.find_by_url("https://linkedin.com/jobs/view/7") == [created]

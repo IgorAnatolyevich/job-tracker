@@ -156,12 +156,3 @@ class ImportResult(BaseModel):
     @property
     def created_count(self) -> int:
         return len(self.created)
-
-
-class FunnelStats(BaseModel):
-    applied: int = Field(description="Applications that were actually sent (have a date)")
-    responded: int = Field(
-        description="Sent applications that got any reply (screening, interview, offer, rejection)"
-    )
-    response_rate: float = Field(description="responded / applied, 0.0 when nothing was applied")
-    by_status: dict[str, int]

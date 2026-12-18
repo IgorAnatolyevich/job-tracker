@@ -24,7 +24,6 @@ from .errors import (
 from .models import (
     MAX_NOTE_LENGTH,
     Application,
-    FunnelStats,
     ImportItem,
     ImportResult,
     NewApplication,
@@ -300,21 +299,16 @@ class TrackerService:
             min_days=min_days,
         )
 
-    def stale_applications(self, days: int = DEFAULT_QUIET_DAYS) -> list[Application]:
-        """Applied or in screening, with no news for at least N days, quietest first."""
-        if days < 1:
-            raise InvalidInputError("days must be at least 1")
-        quiet = self._quiet(frozenset({Status.APPLIED, Status.SCREENING}), days)
-        return [q.application for q in quiet]
+    def ghost_candidates(self, quiet_days: int = DEFAULT_QUIET_DAYS) -> list[QuietApplication]:
+        """Applied, screening or interview with no news for at least ``quiet_days`` days."""
+        if quiet_days < 1:
+            raise InvalidInputError("quiet_days must be at least 1")
+        return self._quiet(GHOSTABLE_STATUSES, quiet_days)
 
-    def ghost_candidates(self, days: int = DEFAULT_QUIET_DAYS) -> list[QuietApplication]:
-        """Applied, screening or interview with no news for at least N days."""
-        if days < 1:
-            raise InvalidInputError("days must be at least 1")
-        return self._quiet(GHOSTABLE_STATUSES, days)
-
-    def mark_ghosted(self, app_ids: Sequence[int], days: int = DEFAULT_QUIET_DAYS) -> GhostResult:
-        """Mark the given applications ghosted, if they are still quiet for N days.
+    def mark_ghosted(
+        self, app_ids: Sequence[int], quiet_days: int = DEFAULT_QUIET_DAYS
+    ) -> GhostResult:
+        """Mark the given applications ghosted, if they are still quiet for ``quiet_days``.
 
         Ids that are no longer candidates (a reply came, a status changed) are skipped with a
         reason, so a list taken from ghost_candidates a while ago is safe to pass.
@@ -324,11 +318,11 @@ class TrackerService:
         marked: list[Application] = []
         skipped: list[SkippedId] = []
         with self._storage.atomic():
-            candidates = {q.application.id: q for q in self.ghost_candidates(days)}
+            candidates = {q.application.id: q for q in self.ghost_candidates(quiet_days)}
             for app_id in dict.fromkeys(app_ids):
                 quiet = candidates.get(app_id)
                 if quiet is None:
-                    reason = f"not in applied/screening/interview with {days}+ quiet days"
+                    reason = f"not in applied/screening/interview with {quiet_days}+ quiet days"
                     skipped.append(SkippedId(id=app_id, reason=reason))
                     continue
                 note = f"Marked ghosted: no news for {quiet.quiet_days} days"
@@ -370,11 +364,4 @@ class TrackerService:
             period=period,
             applied_from=applied_from,
             applied_to=applied_to,
-        )
-
-    def funnel_stats(self) -> FunnelStats:
-        by_status, applied, responded = self._storage.funnel_counts()
-        rate = round(responded / applied, 3) if applied else 0.0
-        return FunnelStats(
-            applied=applied, responded=responded, response_rate=rate, by_status=by_status
         )

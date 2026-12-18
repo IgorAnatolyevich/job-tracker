@@ -27,7 +27,7 @@ from .models import (
     StatusChange,
     norm_key,
 )
-from .statuses import RESPONDED_STATUSES, Status
+from .statuses import Status
 from .urls import detect_source
 
 _MIGRATIONS: tuple[str, ...] = (
@@ -516,28 +516,3 @@ class Storage:
                 " VALUES (?, ?, ?, ?)",
                 (app_id, _ts(replied_at), Status.APPLIED.value, first["to_status"]),
             )
-
-    def funnel_counts(self) -> tuple[dict[str, int], int, int]:
-        """Return (count per current status, sent applications, applications that got a reply).
-
-        An application counts as sent when it has an application date.
-        """
-        responded_values = [s.value for s in RESPONDED_STATUSES]
-        with self._lock:
-            by_status = {
-                row["status"]: row["n"]
-                for row in self._conn.execute(
-                    "SELECT status, COUNT(*) AS n FROM applications GROUP BY status"
-                )
-            }
-            applied = self._conn.execute(
-                "SELECT COUNT(*) FROM applications WHERE applied_on IS NOT NULL"
-            ).fetchone()[0]
-            responded = self._conn.execute(
-                "SELECT COUNT(DISTINCT h.application_id) FROM status_history h"  # noqa: S608
-                " JOIN applications a ON a.id = h.application_id"
-                " WHERE a.applied_on IS NOT NULL"
-                f" AND h.to_status IN ({_placeholders(len(responded_values))})",
-                responded_values,
-            ).fetchone()[0]
-        return by_status, applied, responded

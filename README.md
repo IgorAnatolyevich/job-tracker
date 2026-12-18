@@ -54,12 +54,10 @@ The database lives in `~/.job-tracker/tracker.db`. Set `JOB_TRACKER_DB` to use a
 | `list_applications` | Filter by status, company, tag, posting status. Newest first. |
 | `set_follow_up` / `follow_ups_due` | Plan follow-ups and list what is due (overdue included). |
 | `daily_summary` | What needs attention today: follow-ups due, conversations under way, applications going quiet. |
-| `mark_ghosted` | Lists applications with no news for N days; called again with the chosen ids, marks them ghosted. |
-| `stale_applications` | Applied or screening with no news for N days. |
+| `mark_ghosted` | Lists applications with no news for `quiet_days`; called again with the chosen ids, marks them ghosted. |
 | `set_reply_date` | Record when the company replied, for an application added already answered (e.g. imported). |
 | `set_posting_status` | Mark the posting as open, closed or unknown (stamps the check date). |
-| `funnel_stats` | Counts per status and how many applications got any reply. |
-| `response_analytics` | Reply, interview and offer rates by job board, tag and week or month sent; days to the first reply; days per stage; how long open applications have waited. |
+| `response_analytics` | Counts per current status; reply, interview and offer rates by job board, tag and week or month sent; days to the first reply; days per stage; how long open applications have waited. |
 
 Analytics timings come from status changes recorded while tracking. Entries imported straight
 into a later status count as replies but are left out of the timings, since their history does

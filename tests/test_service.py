@@ -231,7 +231,7 @@ def test_undoing_the_send_puts_the_entry_back_on_the_wishlist(service: TrackerSe
         None,
         None,
     )
-    assert service.funnel_stats().applied == 0
+    assert service.analytics().total.applied == 0
 
 
 def test_undo_stops_at_the_status_the_application_was_added_with(
@@ -271,7 +271,7 @@ def test_withdrawing_a_wishlist_entry_does_not_count_as_applying(
 ) -> None:
     app = add(service)
     assert service.change_status(app.id, Status.WITHDRAWN).applied_on is None
-    assert service.funnel_stats().applied == 0
+    assert service.analytics().total.applied == 0
 
 
 @pytest.mark.parametrize("status", [Status.REJECTED, Status.GHOSTED])
@@ -287,7 +287,7 @@ def test_a_recruiter_reaching_out_moves_a_wishlist_entry_forward(service: Tracke
     app = add(service)
     updated = service.change_status(app.id, Status.SCREENING)
     assert updated.applied_on == date(2026, 12, 18)
-    assert service.funnel_stats().responded == 1
+    assert service.analytics().total.responded == 1
 
 
 def test_status_change_with_its_note_is_all_or_nothing(
@@ -388,7 +388,7 @@ def test_reply_date_splits_the_imported_entry(service: TrackerService) -> None:
     stats = service.analytics()
     assert stats.first_response_days.max_days == 4
     assert stats.days_in_stage["applied"].max_days == 4
-    assert service.funnel_stats().responded == 1
+    assert service.analytics().total.responded == 1
     assert service.get(app.id).status is Status.REJECTED
 
 
@@ -463,7 +463,7 @@ def test_notes_are_stripped(service: TrackerService) -> None:
         (lambda s: s.search(limit=0), "limit"),
         (lambda s: s.search(limit=501), "limit"),
         (lambda s: s.follow_ups_due(within_days=-1), "within_days"),
-        (lambda s: s.stale_applications(days=0), "days"),
+        (lambda s: s.ghost_candidates(quiet_days=0), "quiet_days"),
     ],
 )
 def test_out_of_range_arguments_are_refused_not_clamped(
@@ -478,7 +478,7 @@ def test_unknown_application_raises(service: TrackerService) -> None:
         service.change_status(42, Status.APPLIED)
 
 
-# -- follow-ups and stale applications ---------------------------------------------------
+# -- follow-ups and quiet applications ---------------------------------------------------
 
 
 def test_follow_ups_due_today_and_within_a_window(service: TrackerService) -> None:
@@ -516,26 +516,30 @@ def test_a_follow_up_can_be_cleared(service: TrackerService) -> None:
     assert service.follow_ups_due() == []
 
 
-def test_stale_applications_wait_for_the_threshold(
+def _quiet_names(service: TrackerService) -> list[str]:
+    return [q.application.company for q in service.ghost_candidates(quiet_days=14)]
+
+
+def test_quiet_applications_wait_for_the_threshold(
     service: TrackerService, clock: FakeClock
 ) -> None:
     add(service, "Acme", applied_on=date(2026, 12, 18))
-    assert service.stale_applications(days=14) == []
+    assert _quiet_names(service) == []
     clock.advance(days=13)
-    assert service.stale_applications(days=14) == []
+    assert _quiet_names(service) == []
     clock.advance(days=1)
-    assert [a.company for a in service.stale_applications(days=14)] == ["Acme"]
+    assert _quiet_names(service) == ["Acme"]
 
 
-def test_a_status_change_resets_staleness_and_interviews_are_never_stale(
+def test_a_status_change_resets_quiet_time_and_offers_are_never_ghosting(
     service: TrackerService, clock: FakeClock
 ) -> None:
     screening = applied(service, "Screening")
-    interview = applied(service, "Interview")
+    offer = applied(service, "Offer")
+    service.change_status(offer.id, Status.OFFER)
     clock.advance(days=20)
     service.change_status(screening.id, Status.SCREENING)  # fresh change today
-    service.change_status(interview.id, Status.INTERVIEW)
-    assert service.stale_applications(days=14) == []
+    assert _quiet_names(service) == []
 
 
 # -- posting status ----------------------------------------------------------------------
@@ -550,15 +554,16 @@ def test_posting_status_stamps_the_current_date(service: TrackerService, clock: 
     assert service.search(posting_status=PostingStatus.CLOSED) == [updated]
 
 
-# -- funnel ------------------------------------------------------------------------------
+# -- counts ------------------------------------------------------------------------------
 
 
-def test_funnel_stats_for_an_empty_tracker(service: TrackerService) -> None:
-    stats = service.funnel_stats()
-    assert (stats.applied, stats.responded, stats.response_rate) == (0, 0, 0.0)
+def test_counts_for_an_empty_tracker(service: TrackerService) -> None:
+    stats = service.analytics()
+    assert (stats.total.applied, stats.total.responded, stats.total.response_rate) == (0, 0, 0.0)
+    assert (stats.by_status, stats.wishlist) == ({}, 0)
 
 
-def test_funnel_stats_count_replies_even_after_the_status_moved_on(service: TrackerService) -> None:
+def test_counts_include_replies_even_after_the_status_moved_on(service: TrackerService) -> None:
     ids = [applied(service, f"C{i}").id for i in range(10)]
     for app_id in ids[:3]:
         service.change_status(app_id, Status.REJECTED)
@@ -568,14 +573,9 @@ def test_funnel_stats_count_replies_even_after_the_status_moved_on(service: Trac
     service.change_status(ids[5], Status.GHOSTED)  # replied once, then went quiet
     add(service, "Wish", "Dream job")  # wishlist entries are not applications
 
-    stats = service.funnel_stats()
-    assert stats.applied == 10
-    assert stats.responded == 5
-    assert stats.response_rate == 0.5
-    assert stats.by_status == {
-        "applied": 4,
-        "rejected": 3,
-        "screening": 1,
-        "ghosted": 2,
-        "wishlist": 1,
-    }
+    stats = service.analytics()
+    assert stats.total.applied == 10
+    assert stats.total.responded == 5
+    assert stats.total.response_rate == 0.5
+    assert stats.by_status == {"applied": 4, "screening": 1, "rejected": 3, "ghosted": 2}
+    assert stats.wishlist == 1

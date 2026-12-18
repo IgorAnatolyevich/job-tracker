@@ -130,7 +130,7 @@ def test_quiet_time_counts_from_the_application_date_not_the_import(
 ) -> None:
     """Added today, sent on the 1st: it has been quiet for 17 days."""
     app = add(service, applied_on=date(2026, 12, 1))
-    [quiet] = service.ghost_candidates(days=14)
+    [quiet] = service.ghost_candidates(quiet_days=14)
     assert (quiet.application.id, quiet.last_activity, quiet.quiet_days) == (
         app.id,
         date(2026, 12, 1),
@@ -141,15 +141,15 @@ def test_quiet_time_counts_from_the_application_date_not_the_import(
 def test_a_status_change_is_news(service: TrackerService, clock: FakeClock) -> None:
     app = add(service, applied_on=date(2026, 12, 1))
     service.change_status(app.id, Status.SCREENING)
-    assert service.ghost_candidates(days=14) == []
+    assert service.ghost_candidates(quiet_days=14) == []
     clock.advance(days=14)
-    assert [q.quiet_days for q in service.ghost_candidates(days=14)] == [14]
+    assert [q.quiet_days for q in service.ghost_candidates(quiet_days=14)] == [14]
 
 
 def test_a_recorded_reply_date_is_news(service: TrackerService) -> None:
     app = add(service, applied_on=date(2026, 12, 1), status=Status.SCREENING)
     service.set_reply_date(app.id, datetime(2026, 12, 10, 9, 0, tzinfo=UTC_PLUS_2))
-    [quiet] = service.ghost_candidates(days=1)
+    [quiet] = service.ghost_candidates(quiet_days=1)
     assert quiet.last_activity == date(2026, 12, 10)
 
 
@@ -161,7 +161,7 @@ def test_candidates_are_quietest_first_and_skip_offers_and_finished(
     add(service, "Fresh", applied_on=date(2026, 12, 17))
     add(service, "Offer", applied_on=date(2026, 11, 1), status=Status.OFFER)
     add(service, "Rejected", applied_on=date(2026, 11, 1), status=Status.REJECTED)
-    names = [q.application.company for q in service.ghost_candidates(days=14)]
+    names = [q.application.company for q in service.ghost_candidates(quiet_days=14)]
     assert names == ["Older", "Newer"]
 
 
@@ -174,7 +174,7 @@ def test_mark_ghosted_marks_only_current_candidates(service: TrackerService) -> 
     replied = add(service, "Replied", applied_on=date(2026, 12, 1))
     service.change_status(replied.id, Status.SCREENING)  # news arrived after the preview
 
-    result = service.mark_ghosted([quiet.id, fresh.id, replied.id, quiet.id], days=14)
+    result = service.mark_ghosted([quiet.id, fresh.id, replied.id, quiet.id], quiet_days=14)
 
     assert [a.id for a in result.marked] == [quiet.id]
     assert [s.id for s in result.skipped] == [fresh.id, replied.id]
@@ -222,7 +222,7 @@ def test_daily_summary(service: TrackerService, clock: FakeClock) -> None:
     "call",
     [
         lambda s: s.daily_summary(quiet_days=0),
-        lambda s: s.ghost_candidates(days=0),
+        lambda s: s.ghost_candidates(quiet_days=0),
     ],
 )
 def test_quiet_thresholds_must_be_positive(service: TrackerService, call) -> None:

@@ -53,6 +53,10 @@ class Analytics(BaseModel):
     applied_to: date | None
     period: Period
     total: GroupStats
+    by_status: dict[str, int] = Field(
+        description="Where the counted applications are now, by current status"
+    )
+    wishlist: int = Field(description="Wishlist entries (not sent, so not in any other number)")
     by_source: list[GroupStats] = Field(
         description="By job board guessed from the URL; 'none' means no URL was given"
     )
@@ -193,6 +197,12 @@ def build_analytics(
         applied_to=applied_to,
         period=period,
         total=calc.group("total", sent),
+        by_status={
+            status.value: count
+            for status in Status
+            if (count := sum(1 for app in sent if app.status is status))
+        },
+        wishlist=sum(1 for app in apps if app.status is Status.WISHLIST),
         by_source=calc.groups(by_source),
         by_tag=calc.groups(by_tag),
         by_period=[calc.group(key, by_period[key]) for key in sorted(by_period)],

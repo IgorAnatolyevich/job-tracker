@@ -5,15 +5,15 @@ import os
 from collections.abc import Callable
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError, WithJsonSchema
 
 from .analytics import Period
 from .errors import TrackerError, format_validation_error
-from .models import NewApplication, PostingStatus
+from .models import ImportItem, NewApplication, PostingStatus
 from .reminders import DEFAULT_FOLLOW_UP_DAYS, DEFAULT_QUIET_DAYS
 from .service import TrackerService
 from .statuses import Status
@@ -33,6 +33,31 @@ For "what should I do today", call daily_summary.
 
 def _dump(model: BaseModel) -> dict[str, Any]:
     return model.model_dump(mode="json")
+
+
+def _inline_schema(model: type[BaseModel]) -> dict[str, Any]:
+    """The model's JSON schema with its $defs inlined, to embed inside another schema."""
+    schema = model.model_json_schema()
+    defs = schema.pop("$defs", {})
+
+    def resolve(node: Any) -> Any:
+        if isinstance(node, dict):
+            ref = node.get("$ref")
+            if isinstance(ref, str) and ref.startswith("#/$defs/"):
+                return resolve(defs[ref.removeprefix("#/$defs/")])
+            return {key: resolve(value) for key, value in node.items()}
+        if isinstance(node, list):
+            return [resolve(item) for item in node]
+        return node
+
+    resolved: dict[str, Any] = resolve(schema)
+    return resolved
+
+
+# Bulk items are validated one by one in the service, so that one bad item is skipped with a
+# reason instead of failing the whole call. The tool still advertises the item schema, so the
+# model knows the fields.
+ImportItemArg = Annotated[dict[str, Any], WithJsonSchema(_inline_schema(ImportItem))]
 
 
 def _tool_errors[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
@@ -87,7 +112,7 @@ def build_server(service: TrackerService) -> MCPServer:
         return _dump(service.add_application(new, allow_duplicate=allow_duplicate))
 
     @tool
-    def add_applications(items: list[dict[str, Any]]) -> dict[str, Any]:
+    def add_applications(items: list[ImportItemArg]) -> dict[str, Any]:
         """Add many applications at once, for example when importing a pasted list.
 
         Each item accepts the same fields as add_application. One bad item or duplicate does
@@ -187,14 +212,6 @@ def build_server(service: TrackerService) -> MCPServer:
         return [_dump(app) for app in service.follow_ups_due(within_days)]
 
     @tool
-    def stale_applications(days: int = DEFAULT_QUIET_DAYS) -> list[dict[str, Any]]:
-        """Applications still in applied or screening with no news for at least N days.
-
-        No news means no status change since the application date or the last change.
-        """
-        return [_dump(app) for app in service.stale_applications(days)]
-
-    @tool
     def daily_summary(quiet_days: int = DEFAULT_QUIET_DAYS) -> dict[str, Any]:
         """What needs attention today: follow-ups due (overdue included), conversations under
         way (screening, interview, offer) with days since the last news, and applications
@@ -207,20 +224,20 @@ def build_server(service: TrackerService) -> MCPServer:
 
     @tool
     def mark_ghosted(
-        older_than_days: int = DEFAULT_QUIET_DAYS, application_ids: list[int] | None = None
+        quiet_days: int = DEFAULT_QUIET_DAYS, application_ids: list[int] | None = None
     ) -> dict[str, Any]:
         """Mark applications with no news as ghosted, in two steps.
 
         Without application_ids it changes nothing and lists the candidates: applied,
-        screening or interview with no news for older_than_days or more. Show them to the
+        screening or interview with no news for quiet_days or more. Show them to the
         user, then call again with the ids they agreed to. Ids that are no longer candidates
         are skipped with a reason. Each marked application gets a note and loses its
         follow-up date; ghosted is not final, a late reply can still move it on.
         """
         if application_ids is None:
-            candidates = service.ghost_candidates(older_than_days)
+            candidates = service.ghost_candidates(quiet_days)
             return {"preview": True, "candidates": [_dump(q) for q in candidates]}
-        return {"preview": False, **_dump(service.mark_ghosted(application_ids, older_than_days))}
+        return {"preview": False, **_dump(service.mark_ghosted(application_ids, quiet_days))}
 
     @tool
     def response_analytics(
@@ -230,20 +247,16 @@ def build_server(service: TrackerService) -> MCPServer:
     ) -> dict[str, Any]:
         """Where applications get replies and how fast, for sent applications.
 
-        Reply, interview and offer counts broken down by job board, tag and week or month
-        sent; days to the first reply; days spent in each status; how long open applications
-        have been waiting. Optionally limited to applications sent within a date range.
+        How many applications are in each status now, plus the wishlist size. Reply,
+        interview and offer counts broken down by job board, tag and week or month sent;
+        days to the first reply; days spent in each status; how long open applications have
+        been waiting. Optionally limited to applications sent within a date range.
         Every number comes with its sample size: treat groups of fewer than 5 applications as
         anecdotes, not trends.
         """
         return _dump(
             service.analytics(applied_from=applied_from, applied_to=applied_to, period=period)
         )
-
-    @tool
-    def funnel_stats() -> dict[str, Any]:
-        """Counts per status plus how many applications got any reply."""
-        return _dump(service.funnel_stats())
 
     return server
 
