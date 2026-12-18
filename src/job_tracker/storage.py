@@ -453,19 +453,47 @@ class Storage:
         ]
 
     def history(self, app_id: int) -> list[StatusChange]:
+        """Status changes of one application in the order they happened."""
         with self._lock:
             rows = self._conn.execute(
-                "SELECT * FROM status_history WHERE application_id = ? ORDER BY id", (app_id,)
+                "SELECT * FROM status_history WHERE application_id = ? ORDER BY changed_at, id",
+                (app_id,),
             ).fetchall()
         return [_to_status_change(r) for r in rows]
 
     def all_history(self) -> list[StatusChange]:
-        """Every status change of every application, oldest first per application."""
+        """Every status change of every application, in order per application."""
         with self._lock:
             rows = self._conn.execute(
-                "SELECT * FROM status_history ORDER BY application_id, id"
+                "SELECT * FROM status_history ORDER BY application_id, changed_at, id"
             ).fetchall()
         return [_to_status_change(r) for r in rows]
+
+    def split_imported_reply(
+        self, app_id: int, *, applied_at: datetime, replied_at: datetime
+    ) -> None:
+        """Turn the creation entry "-> <reply status>" into "-> applied" plus "applied -> reply".
+
+        For applications imported in a status that already shows a reply: the reply gets the
+        moment it really came, so the timing analytics can use it.
+        """
+        with self.atomic():
+            first = self._conn.execute(
+                "SELECT id, to_status FROM status_history WHERE application_id = ?"
+                " ORDER BY changed_at, id LIMIT 1",
+                (app_id,),
+            ).fetchone()
+            if first is None:
+                raise NotFoundError(f"application {app_id} not found")
+            self._conn.execute(
+                "UPDATE status_history SET to_status = ?, changed_at = ? WHERE id = ?",
+                (Status.APPLIED.value, _ts(applied_at), first["id"]),
+            )
+            self._conn.execute(
+                "INSERT INTO status_history (application_id, changed_at, from_status, to_status)"
+                " VALUES (?, ?, ?, ?)",
+                (app_id, _ts(replied_at), Status.APPLIED.value, first["to_status"]),
+            )
 
     def funnel_counts(self) -> tuple[dict[str, int], int, int]:
         """Return (count per current status, sent applications, applications that got a reply).

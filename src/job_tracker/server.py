@@ -3,7 +3,7 @@
 import functools
 import os
 from collections.abc import Callable
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -107,6 +107,19 @@ def build_server(service: TrackerService) -> MCPServer:
         must be applied before it can be rejected or ghosted.
         """
         return _dump(service.change_status(application_id, status, note))
+
+    @tool
+    def set_reply_date(application_id: int, replied_at: datetime) -> dict[str, Any]:
+        """Record when the company replied, for an application added already answered.
+
+        Use it for applications added straight into screening, interview, offer or rejected
+        (for example from an imported list), so that reply timing appears in
+        response_analytics. replied_at is an ISO 8601 moment with a timezone, such as the
+        Date of the company's email. Applications whose replies were recorded with
+        update_status are refused: their history already has the dates.
+        """
+        history = service.set_reply_date(application_id, replied_at)
+        return {"application_id": application_id, "history": [_dump(h) for h in history]}
 
     @tool
     def add_note(application_id: int, text: str) -> dict[str, Any]:

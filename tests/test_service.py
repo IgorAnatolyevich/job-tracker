@@ -1,7 +1,7 @@
 import contextlib
 import sqlite3
 import threading
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 
@@ -16,7 +16,7 @@ from job_tracker.models import NewApplication, PostingStatus, Status
 from job_tracker.service import TrackerService
 from job_tracker.storage import Storage
 
-from .conftest import FakeClock
+from .conftest import UTC_PLUS_2, FakeClock
 
 
 def add(service: TrackerService, company: str = "Acme", role: str = "Java Dev", **extra):
@@ -291,6 +291,72 @@ def test_concurrent_adds_of_the_same_application_create_one(
     for thread in threads:
         thread.join()
     assert len(service.search()) == 1
+
+
+# -- reply dates for imported applications -----------------------------------------------
+
+
+def imported(service: TrackerService, status: Status, company: str = "Acme"):
+    return add(service, company, applied_on=date(2026, 12, 10), status=status)
+
+
+def test_reply_date_splits_the_imported_entry(service: TrackerService) -> None:
+    app = imported(service, Status.REJECTED)
+    history = service.set_reply_date(app.id, datetime(2026, 12, 14, 8, 0, tzinfo=UTC_PLUS_2))
+    assert [(h.from_status, h.to_status) for h in history] == [
+        (None, Status.APPLIED),
+        (Status.APPLIED, Status.REJECTED),
+    ]
+    assert history[0].changed_at == datetime(2026, 12, 9, 22, 0, tzinfo=UTC)  # 10 Dec, local
+    assert history[1].changed_at == datetime(2026, 12, 14, 6, 0, tzinfo=UTC)
+    stats = service.analytics()
+    assert stats.first_response_days.max_days == 4
+    assert stats.days_in_stage["applied"].max_days == 4
+    assert service.funnel_stats().responded == 1
+    assert service.get(app.id).status is Status.REJECTED
+
+
+def test_reply_date_keeps_later_changes_in_order(service: TrackerService, clock: FakeClock) -> None:
+    clock.now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC_PLUS_2)
+    app = imported(service, Status.SCREENING)
+    clock.now = datetime(2026, 12, 16, 12, 0, tzinfo=UTC_PLUS_2)
+    service.change_status(app.id, Status.INTERVIEW)
+    clock.now = datetime(2026, 12, 18, 12, 0, tzinfo=UTC_PLUS_2)
+
+    with pytest.raises(InvalidInputError, match="after the next recorded status change"):
+        service.set_reply_date(app.id, datetime(2026, 12, 17, 9, 0, tzinfo=UTC_PLUS_2))
+    history = service.set_reply_date(app.id, datetime(2026, 12, 14, 9, 0, tzinfo=UTC_PLUS_2))
+    assert [h.to_status for h in history] == [Status.APPLIED, Status.SCREENING, Status.INTERVIEW]
+
+
+@pytest.mark.parametrize(
+    ("replied_at", "message"),
+    [
+        (datetime(2026, 12, 14, 9, 0), "timezone"),
+        (datetime(2026, 12, 19, 9, 0, tzinfo=UTC_PLUS_2), "future"),
+        (datetime(2026, 12, 9, 9, 0, tzinfo=UTC_PLUS_2), "before the application date"),
+    ],
+)
+def test_impossible_reply_dates_are_refused(
+    service: TrackerService, replied_at: datetime, message: str
+) -> None:
+    app = imported(service, Status.REJECTED)
+    with pytest.raises(InvalidInputError, match=message):
+        service.set_reply_date(app.id, replied_at)
+
+
+def test_reply_date_only_for_applications_imported_already_answered(
+    service: TrackerService,
+) -> None:
+    reply = datetime(2026, 12, 14, 9, 0, tzinfo=UTC_PLUS_2)
+    tracked = applied(service, "Tracked")
+    service.change_status(tracked.id, Status.REJECTED)  # history already has the date
+    waiting = applied(service, "Waiting")  # no reply at all
+    split = imported(service, Status.REJECTED, "Split")
+    service.set_reply_date(split.id, reply)  # second call: already split
+    for app_id in (tracked.id, waiting.id, split.id):
+        with pytest.raises(NotAllowedError, match="update_status"):
+            service.set_reply_date(app_id, reply)
 
 
 # -- notes and arguments -----------------------------------------------------------------

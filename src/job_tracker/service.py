@@ -6,7 +6,7 @@ check still holds when the write happens, even with concurrent tool calls.
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
 from pydantic import ValidationError
@@ -23,6 +23,7 @@ from .errors import (
 from .models import (
     MAX_NOTE_LENGTH,
     OPEN_STATUSES,
+    RESPONDED_STATUSES,
     SENT_ONLY_STATUSES,
     TERMINAL_STATUSES,
     UNSENT_STATUSES,
@@ -148,6 +149,42 @@ class TrackerService:
             if note_text:
                 self._storage.add_note(app_id, note_text, now=now)
             return updated
+
+    def set_reply_date(self, app_id: int, replied_at: datetime) -> list[StatusChange]:
+        """Record when the reply came for an application imported already answered.
+
+        Such an application's history starts directly in its reply status, recorded at import
+        time. This splits it into "applied" (on the application date) and the reply (at
+        ``replied_at``), so analytics can measure how long the reply took. Returns the new
+        history.
+        """
+        if replied_at.tzinfo is None:
+            raise InvalidInputError("replied_at needs a timezone, e.g. 2026-12-14T08:00:00+02:00")
+        now = self._clock()
+        with self._storage.atomic():
+            app = self._storage.get(app_id)
+            history = self._storage.history(app_id)
+            first = history[0]
+            imported_reply = first.from_status is None and first.to_status in RESPONDED_STATUSES
+            if not imported_reply or app.applied_on is None:
+                raise NotAllowedError(
+                    f"application {app_id} did not start out answered, so its history already "
+                    "shows when replies came; use update_status for new changes"
+                )
+            if replied_at > now:
+                raise InvalidInputError("replied_at is in the future")
+            if replied_at.astimezone(now.tzinfo).date() < app.applied_on:
+                raise InvalidInputError(
+                    f"replied_at is before the application date {app.applied_on.isoformat()}"
+                )
+            if len(history) > 1 and replied_at > history[1].changed_at:
+                raise InvalidInputError(
+                    "replied_at is after the next recorded status change "
+                    f"({history[1].changed_at.isoformat()})"
+                )
+            applied_at = datetime.combine(app.applied_on, time(0, 0), tzinfo=now.tzinfo)
+            self._storage.split_imported_reply(app_id, applied_at=applied_at, replied_at=replied_at)
+            return self._storage.history(app_id)
 
     def add_note(self, app_id: int, text: str) -> Note:
         return self._storage.add_note(app_id, _clean_note(text), now=self._clock())

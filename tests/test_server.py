@@ -24,6 +24,7 @@ EXPECTED_TOOLS = {
     "stale_applications",
     "funnel_stats",
     "response_analytics",
+    "set_reply_date",
 }
 
 
@@ -94,6 +95,24 @@ def test_response_analytics_through_the_tool(server: MCPServer) -> None:
     assert stats["by_source"][0]["key"] == "linkedin"
     assert stats["by_period"][0]["key"] == "2026-12-01"
     assert stats["awaiting_reply"]["max_days"] == 8
+
+
+def test_set_reply_date_accepts_an_email_timestamp(server: MCPServer) -> None:
+    app = call(
+        server,
+        "add_application",
+        company="Globex",
+        role="Dev",
+        applied_on="2026-12-13",
+        status="rejected",
+    )
+    result = call(
+        server, "set_reply_date", application_id=app["id"], replied_at="2026-12-14T06:00:08Z"
+    )
+    assert [h["to_status"] for h in result["history"]] == ["applied", "rejected"]
+    assert result["history"][1]["changed_at"] == "2026-12-14T06:00:08Z"
+    stats = call(server, "response_analytics")
+    assert stats["first_response_days"]["max_days"] == 1
 
 
 def test_list_applications_filters(server: MCPServer) -> None:
