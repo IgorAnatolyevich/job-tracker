@@ -1,0 +1,140 @@
+"""End-to-end checks through the MCP tool layer, the way a client would call it."""
+
+import asyncio
+from pathlib import Path
+from typing import Any
+
+import pytest
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+
+from job_tracker.server import build_server, default_db_path
+from job_tracker.service import TrackerService
+
+EXPECTED_TOOLS = {
+    "add_application",
+    "add_applications",
+    "update_status",
+    "add_note",
+    "get_application",
+    "list_applications",
+    "set_follow_up",
+    "set_posting_status",
+    "follow_ups_due",
+    "stale_applications",
+    "funnel_stats",
+}
+
+
+@pytest.fixture
+def server(service: TrackerService) -> MCPServer:
+    return build_server(service)
+
+
+def call(server: MCPServer, name: str, **arguments: Any) -> Any:
+    result = asyncio.run(server.call_tool(name, arguments))
+    assert not result.is_error
+    return result.structured_content
+
+
+def test_all_tools_are_registered_with_descriptions(server: MCPServer) -> None:
+    tools = asyncio.run(server.list_tools())
+    assert {t.name for t in tools} == EXPECTED_TOOLS
+    assert all(t.description for t in tools)
+
+
+def test_status_is_exposed_as_an_enum_in_the_schema(server: MCPServer) -> None:
+    tools = {t.name: t for t in asyncio.run(server.list_tools())}
+    schema = tools["update_status"].input_schema
+    assert "rejected" in schema["$defs"]["Status"]["enum"]
+
+
+def test_typical_session(server: MCPServer) -> None:
+    app = call(
+        server,
+        "add_application",
+        company="Northwind",
+        role="Backend Developer",
+        url="https://northwind.example/career/backend-developer?utm_source=chatgpt.com",
+        applied_on="2026-12-12",
+        tags=["Remote"],
+    )
+    assert app["status"] == "applied"
+    assert app["url"] == "https://northwind.example/career/backend-developer"
+
+    call(
+        server, "update_status", application_id=app["id"], status="screening", note="HR call 13:00"
+    )
+    call(server, "set_follow_up", application_id=app["id"], follow_up_on="2026-12-18")
+
+    due = call(server, "follow_ups_due")
+    assert [a["company"] for a in due["result"]] == ["Northwind"]
+
+    details = call(server, "get_application", application_id=app["id"])
+    assert details["application"]["status"] == "screening"
+    assert [n["text"] for n in details["notes"]] == ["HR call 13:00"]
+    assert [h["to_status"] for h in details["history"]] == ["applied", "screening"]
+
+    stats = call(server, "funnel_stats")
+    assert (stats["applied"], stats["responded"], stats["response_rate"]) == (1, 1, 1.0)
+
+
+def test_list_applications_filters(server: MCPServer) -> None:
+    call(server, "add_application", company="Acme", role="Dev", applied_on="2026-12-10")
+    call(server, "add_application", company="Wish", role="Dev")
+    found = call(server, "list_applications", status="wishlist")
+    assert [a["company"] for a in found["result"]] == ["Wish"]
+
+
+def test_bulk_import_reports_what_was_skipped_and_why(server: MCPServer) -> None:
+    call(server, "add_application", company="Acme", role="Dev")
+    result = call(
+        server,
+        "add_applications",
+        items=[
+            {"company": "Acme", "role": "dev"},  # duplicate
+            {"company": "Initech", "role": "Senior Java Developer", "applied_on": "2026-12-10"},
+            {"company": "No role here"},  # invalid
+            {"company": "Bad", "role": "Link", "url": "ftp://nope"},  # invalid url
+        ],
+    )
+    assert result["created_count"] == 1
+    assert result["created"][0]["company"] == "Initech"
+    reasons = {s["index"]: s["reason"] for s in result["skipped"]}
+    assert set(reasons) == {0, 2, 3}
+    assert "already tracked" in reasons[0]
+    assert "role" in reasons[2]
+    assert "not a valid http" in reasons[3]
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments", "message"),
+    [
+        ("update_status", {"application_id": 99, "status": "rejected"}, "not found"),
+        ("add_application", {"company": "", "role": "Dev"}, "company"),
+        ("add_note", {"application_id": 99, "text": "hi"}, "not found"),
+    ],
+)
+def test_expected_failures_reach_the_client_with_a_readable_message(
+    server: MCPServer, tool: str, arguments: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ToolError, match=message):
+        asyncio.run(server.call_tool(tool, arguments))
+
+
+def test_invalid_transition_message_is_readable(server: MCPServer) -> None:
+    app = call(server, "add_application", company="Acme", role="Dev", applied_on="2026-12-10")
+    call(server, "update_status", application_id=app["id"], status="rejected")
+    with pytest.raises(ToolError, match="finished application"):
+        asyncio.run(
+            server.call_tool("update_status", {"application_id": app["id"], "status": "offer"})
+        )
+
+
+def test_database_path_can_be_overridden_by_environment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("JOB_TRACKER_DB", str(tmp_path / "custom.db"))
+    assert default_db_path() == tmp_path / "custom.db"
+    monkeypatch.delenv("JOB_TRACKER_DB")
+    assert default_db_path() == Path.home() / ".job-tracker" / "tracker.db"

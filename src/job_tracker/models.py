@@ -1,0 +1,128 @@
+"""Domain models and the rules that belong to the data itself."""
+
+from datetime import date, datetime
+from enum import StrEnum
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from .urls import clean_url
+
+
+class Status(StrEnum):
+    WISHLIST = "wishlist"
+    APPLIED = "applied"
+    SCREENING = "screening"
+    INTERVIEW = "interview"
+    OFFER = "offer"
+    REJECTED = "rejected"
+    GHOSTED = "ghosted"
+    WITHDRAWN = "withdrawn"
+
+
+class PostingStatus(StrEnum):
+    OPEN = "open"
+    CLOSED = "closed"
+    UNKNOWN = "unknown"
+
+
+# Nothing changes once an application is rejected or withdrawn.
+TERMINAL_STATUSES = frozenset({Status.REJECTED, Status.WITHDRAWN})
+# Everything that is still worth looking at (follow-ups, reminders).
+OPEN_STATUSES = frozenset(set(Status) - TERMINAL_STATUSES)
+# Statuses that prove the company reacted to the application.
+RESPONDED_STATUSES = frozenset({Status.SCREENING, Status.INTERVIEW, Status.OFFER, Status.REJECTED})
+
+MAX_TAGS = 20
+MAX_TAG_LENGTH = 40
+
+
+def norm_key(text: str) -> str:
+    """Case-insensitive, whitespace-insensitive key used for duplicate detection and search."""
+    return " ".join(text.casefold().split())
+
+
+def normalize_tags(tags: list[str]) -> list[str]:
+    seen: dict[str, None] = {}
+    for tag in tags:
+        value = norm_key(tag)
+        if not value:
+            continue
+        if len(value) > MAX_TAG_LENGTH:
+            raise ValueError(f"tag is longer than {MAX_TAG_LENGTH} characters: {value[:20]}...")
+        seen.setdefault(value)
+    if len(seen) > MAX_TAGS:
+        raise ValueError(f"at most {MAX_TAGS} tags are allowed")
+    return list(seen)
+
+
+class NewApplication(BaseModel):
+    """Input for creating an application. Cleans and validates everything it is given."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    company: str = Field(min_length=1, max_length=200)
+    role: str = Field(min_length=1, max_length=200)
+    url: str | None = None
+    applied_on: date | None = None
+    status: Status | None = None
+    follow_up_on: date | None = None
+    tags: list[str] = Field(default_factory=list)
+
+    @field_validator("url")
+    @classmethod
+    def _clean_url(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        return clean_url(value)
+
+    @field_validator("tags")
+    @classmethod
+    def _normalize_tags(cls, value: list[str]) -> list[str]:
+        return normalize_tags(value)
+
+    @model_validator(mode="after")
+    def _derive_status(self) -> "NewApplication":
+        if self.status is None:
+            self.status = Status.APPLIED if self.applied_on else Status.WISHLIST
+        if self.status is Status.WISHLIST and self.applied_on:
+            raise ValueError("a wishlist entry cannot have an application date")
+        return self
+
+
+class Application(BaseModel):
+    id: int
+    company: str
+    role: str
+    url: str | None
+    source: str | None
+    applied_on: date | None
+    status: Status
+    posting_status: PostingStatus
+    last_checked: date | None
+    follow_up_on: date | None
+    tags: list[str]
+    created_at: datetime
+    updated_at: datetime
+
+
+class Note(BaseModel):
+    id: int
+    application_id: int
+    created_at: datetime
+    text: str
+
+
+class StatusChange(BaseModel):
+    application_id: int
+    changed_at: datetime
+    from_status: Status | None
+    to_status: Status
+
+
+class FunnelStats(BaseModel):
+    applied: int = Field(description="Applications that left the wishlist")
+    responded: int = Field(
+        description="Applications that got any reply (screening, interview, offer, rejection)"
+    )
+    response_rate: float = Field(description="responded / applied, 0.0 when nothing was applied")
+    by_status: dict[str, int]
