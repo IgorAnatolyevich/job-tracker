@@ -65,7 +65,7 @@ The database lives in `~/.job-tracker/tracker.db`. Set `JOB_TRACKER_DB` to use a
   `rejected` or `ghosted`; withdrawing it means it was never sent.
 - An application date means the application was sent. Leaving the wishlist (except by
   withdrawing) sets it to today, and so does adding an entry past the wishlist without a date.
-- Company + role identify an application (case, spacing and `ё`/`е` insensitive). The same
+- Company + role identify an application (case and spacing insensitive; the Cyrillic letters "yo" and "ye" count as one). The same
   posting URL under another name is a duplicate too. Duplicates are refused unless
   `allow_duplicate` is set.
 - Job links are cleaned on the way in: tracking parameters are removed, LinkedIn links are reduced
@@ -116,6 +116,7 @@ client is running `job-tracker-mcp.exe`. Close the client or use `uv run --no-sy
 - [ ] `check_postings`: adapters that detect closed postings (Greenhouse, Workable, Recruitee first;
       LinkedIn requires a login, so it stays manual)
 - [x] Bulk import (`add_applications`)
-- [ ] Date and status normalization for pasted lists ("2 weeks ago", "отказ")
+- [ ] Date and status normalization for pasted lists (relative dates such as "2 weeks ago",
+      status names in other languages)
 - [ ] Read-only web view for phones
 - [ ] CI (GitHub Actions)
