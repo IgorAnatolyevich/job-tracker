@@ -1,6 +1,6 @@
 import pytest
 
-from job_tracker.urls import clean_url, detect_source
+from job_tracker.domain.urls import clean_url, detect_source
 
 LINKEDIN_NOISY = (
     "https://www.linkedin.com/jobs/view/4000000001/?trackingId=kwFP3Lpab4ubjkGT6tcNng%3D%3D"

@@ -25,7 +25,7 @@ Homepage = "https://github.com/IgorAnatolyevich/job-tracker"
 Issues = "https://github.com/IgorAnatolyevich/job-tracker/issues"
 
 [project.scripts]
-job-tracker-mcp = "job_tracker.server:main"
+job-tracker-mcp = "job_tracker.__main__:main"
 
 [dependency-groups]
 dev = [

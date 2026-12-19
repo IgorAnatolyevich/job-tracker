@@ -6,19 +6,21 @@ from pathlib import Path
 
 import pytest
 
-from job_tracker import storage as storage_module
-from job_tracker.errors import NotFoundError
-from job_tracker.models import NewApplication, PostingStatus
-from job_tracker.statuses import Status
-from job_tracker.storage import SCHEMA_VERSION, SchemaTooNewError, Storage
+from job_tracker.domain.applications import draft_application
+from job_tracker.domain.errors import NotFoundError
+from job_tracker.domain.models import ApplicationDraft, NewApplication, PostingStatus
+from job_tracker.domain.statuses import Status
+from job_tracker.storage import SCHEMA_VERSION, SchemaTooNewError, Storage, migrations
 
 from .conftest import UTC_PLUS_2
 
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC_PLUS_2)
 
 
-def make(company: str = "Acme", role: str = "Senior Java Developer", **extra) -> NewApplication:
-    return NewApplication(company=company, role=role, **extra)
+def make(company: str = "Acme", role: str = "Senior Java Developer", **extra) -> ApplicationDraft:
+    """A ready-to-store draft, decided by the domain as the service would."""
+    new = NewApplication(company=company, role=role, **extra)
+    return draft_application(new, today=NOW.date(), follow_up_days=None)
 
 
 def test_add_and_get_roundtrip(storage: Storage) -> None:
@@ -58,11 +60,12 @@ def test_non_latin_text_roundtrips(storage: Storage) -> None:
     assert storage.get(created.id).tags == ["удаленка"]
 
 
-def test_yo_and_ye_are_the_same_letter_for_matching(storage: Storage) -> None:
+def test_lookups_use_the_stored_keys(storage: Storage) -> None:
     storage.add(make(company="Ёлка", role="Разработчик", tags=["удалёнка"]), now=NOW)
-    assert len(storage.find_by_company_role("елка", "разработчик")) == 1
+    assert len(storage.find_by_keys("елка", "разработчик")) == 1
+    assert storage.find_by_keys("Ёлка", "Разработчик") == []  # keys are compared as given
     assert [a.company for a in storage.search(tag="удаленка")] == ["Ёлка"]
-    assert [a.company for a in storage.search(company="ЕЛКА")] == ["Ёлка"]
+    assert [a.company for a in storage.search(company_key_contains="лка")] == ["Ёлка"]
 
 
 def test_adding_records_the_initial_status_in_history(storage: Storage) -> None:
@@ -115,10 +118,10 @@ def test_set_posting_status_stamps_the_check_date(storage: Storage) -> None:
     assert updated.last_checked == date(2026, 12, 18)
 
 
-def test_find_by_company_role_ignores_case_and_spacing(storage: Storage) -> None:
+def test_find_by_keys(storage: Storage) -> None:
     storage.add(make(company="Яндекс", role="Backend  Developer"), now=NOW)
-    assert len(storage.find_by_company_role("яндекс", "backend developer")) == 1
-    assert storage.find_by_company_role("Яндекс", "Other role") == []
+    assert len(storage.find_by_keys("яндекс", "backend developer")) == 1
+    assert storage.find_by_keys("яндекс", "other role") == []
 
 
 class TestSearch:
@@ -143,15 +146,16 @@ class TestSearch:
     def test_empty_status_list_matches_nothing(self, storage: Storage) -> None:
         assert storage.search(statuses=[]) == []
 
-    def test_company_search_is_case_insensitive_for_cyrillic(self, storage: Storage) -> None:
-        assert [a.company for a in storage.search(company="яндекс")] == ["Яндекс"]
+    def test_company_key_search_matches_part_of_the_key(self, storage: Storage) -> None:
+        assert [a.company for a in storage.search(company_key_contains="ндек")] == ["Яндекс"]
 
     def test_like_wildcards_are_treated_literally(self, storage: Storage) -> None:
-        assert [a.company for a in storage.search(company="100%")] == ["100% Fintech"]
-        assert storage.search(company="%") == [storage.get(3)]
+        found = storage.search(company_key_contains="100%")
+        assert [a.company for a in found] == ["100% Fintech"]
+        assert storage.search(company_key_contains="%") == [storage.get(3)]
 
     def test_filter_by_tag(self, storage: Storage) -> None:
-        assert [a.company for a in storage.search(tag="Remote")] == ["Acme"]
+        assert [a.company for a in storage.search(tag="remote")] == ["Acme"]
 
     def test_filter_by_application_date_range(self, storage: Storage) -> None:
         found = storage.search(applied_from=date(2026, 12, 11), applied_to=date(2026, 12, 13))
@@ -252,9 +256,8 @@ def test_a_failed_migration_leaves_the_version_untouched(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db = tmp_path / "tracker.db"
-    broken = (*storage_module._MIGRATIONS, "CREATE TABLE t (x); THIS IS NOT SQL;")
-    monkeypatch.setattr(storage_module, "_MIGRATIONS", broken)
-    monkeypatch.setattr(storage_module, "SCHEMA_VERSION", len(broken))
+    broken = (*migrations.MIGRATIONS, "CREATE TABLE t (x); THIS IS NOT SQL;")
+    monkeypatch.setattr(migrations, "MIGRATIONS", broken)
     with pytest.raises(sqlite3.OperationalError):
         Storage(db)
     with sqlite3.connect(db) as raw:
@@ -266,7 +269,7 @@ def test_a_failed_migration_leaves_the_version_untouched(
 def _version_1_database(path: Path) -> None:
     """A database as the first release left it, including rows the old rules allowed."""
     with sqlite3.connect(path) as raw:
-        raw.executescript(storage_module._MIGRATIONS[0])
+        raw.executescript(migrations.MIGRATIONS[0])
         raw.execute("PRAGMA user_version = 1")
         stamp = "2026-12-01T09:00:00+00:00"
         rows = [
@@ -298,7 +301,7 @@ def test_migration_2_repairs_data_written_under_the_old_rules(tmp_path: Path) ->
     with Storage(db) as store:
         assert store.get(1).applied_on == date(2026, 12, 1)  # sent, date was missing
         assert store.get(1).tags == ["удаленка"]
-        assert len(store.find_by_company_role("елка", "dev")) == 1
+        assert len(store.find_by_keys("елка", "dev")) == 1
         assert store.get(2).applied_on is None  # withdrawn straight from the wishlist
         assert store.get(3).applied_on == date(2026, 11, 20)  # really applied, then withdrawn
         assert store.get(4).applied_on is None
@@ -315,7 +318,7 @@ def test_migration_3_treats_existing_follow_ups_as_set_by_hand(tmp_path: Path) -
 
 
 def test_undoing_the_creation_entry_is_refused(storage: Storage) -> None:
-    storage.add(NewApplication(company="A", role="B", applied_on=date(2026, 12, 1)), now=NOW)
+    storage.add(make("A", "B", applied_on=date(2026, 12, 1)), now=NOW)
     with pytest.raises(ValueError, match="creation entry"):
         storage.undo_last_change(1, clear_applied_on=False, now=NOW)
 
@@ -339,8 +342,7 @@ def test_a_failed_migration_closes_the_connection(
         raise sqlite3.OperationalError("boom")
 
     db = tmp_path / "tracker.db"
-    monkeypatch.setattr(storage_module, "_MIGRATIONS", (*storage_module._MIGRATIONS, broken))
-    monkeypatch.setattr(storage_module, "SCHEMA_VERSION", len(storage_module._MIGRATIONS))
+    monkeypatch.setattr(migrations, "MIGRATIONS", (*migrations.MIGRATIONS, broken))
     with pytest.raises(sqlite3.OperationalError, match="boom"):
         Storage(db)
     db.unlink()  # on Windows this fails while a connection still holds the file

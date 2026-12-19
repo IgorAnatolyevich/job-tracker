@@ -40,7 +40,7 @@ GHOSTABLE_STATUSES = frozenset({Status.APPLIED, Status.SCREENING, Status.INTERVI
 NO_FOLLOW_UP_STATUSES = TERMINAL_STATUSES | {Status.GHOSTED}
 
 # The only status changes allowed: forward through the process, or out of it. A wrong change
-# is undone (undo_status_change), never "fixed" by moving backwards, so that the history
+# is undone, never "fixed" by moving backwards, so that the history
 # stays a true record of what happened and when.
 TRANSITIONS: dict[Status, frozenset[Status]] = {
     Status.WISHLIST: frozenset(
@@ -73,9 +73,14 @@ TRANSITIONS: dict[Status, frozenset[Status]] = {
 
 def check_transition(app_id: int, current: Status, target: Status) -> None:
     """Raise InvalidTransitionError, with the reason and the options, unless allowed."""
-    if target is current:
-        raise InvalidTransitionError(f"application {app_id} is already {target.value}")
     allowed = TRANSITIONS[current]
+    if target is current:
+        raise InvalidTransitionError(
+            f"application {app_id} is already {target.value}",
+            current=current,
+            target=target,
+            allowed=allowed,
+        )
     if target in allowed:
         return
     if not allowed:
@@ -89,6 +94,8 @@ def check_transition(app_id: int, current: Status, target: Status) -> None:
     options = ", ".join(sorted(s.value for s in allowed)) or "none"
     raise InvalidTransitionError(
         f"application {app_id} cannot go from {current.value} to {target.value}: {reason} "
-        f"(allowed: {options}). If the last change was a mistake, undo it with "
-        "undo_status_change."
+        f"(allowed: {options})",
+        current=current,
+        target=target,
+        allowed=allowed,
     )

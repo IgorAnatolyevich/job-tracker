@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 
 from pydantic import BaseModel, Field
 
-from .models import Application, InterviewWithApplication, StatusChange
+from .models import Application, StatusChange
 from .statuses import NO_FOLLOW_UP_STATUSES, WAITING_STATUSES, Status
 
 DEFAULT_FOLLOW_UP_DAYS = 7
@@ -22,38 +22,6 @@ class QuietApplication(BaseModel):
         description="Last recorded status change, or the application date if none since"
     )
     quiet_days: int = Field(description="Days since last_activity")
-
-
-class SkippedId(BaseModel):
-    id: int
-    reason: str
-
-
-class GhostResult(BaseModel):
-    marked: list[Application]
-    skipped: list[SkippedId]
-
-
-class DailySummary(BaseModel):
-    today: date
-    interviews_soon: list[InterviewWithApplication] = Field(
-        description="Scheduled interviews today and tomorrow, earliest first"
-    )
-    interviews_to_record: list[InterviewWithApplication] = Field(
-        description="Interviews that are over but have no outcome yet: ask how they went"
-    )
-    follow_ups_due: list[Application] = Field(
-        description="Open applications whose follow-up date is today or overdue"
-    )
-    active: list[QuietApplication] = Field(
-        description="Screening, interview or offer: conversations under way, quietest first"
-    )
-    going_quiet: list[QuietApplication] = Field(
-        description="Applied, screening or interview with no news for quiet_days or more; "
-        "candidates for mark_ghosted"
-    )
-    waiting_for_reply: int = Field(description="Applications in 'applied'")
-    quiet_days: int
 
 
 def initial_follow_up(

@@ -1,15 +1,15 @@
-"""CSV export, so the data can be opened in Excel or Google Sheets and taken anywhere.
+"""CSV text of applications and interviews, for Excel or Google Sheets.
 
-Files are UTF-8 with a byte order mark: without it Excel shows Cyrillic and other non-Latin
-text as garbage. Cells that a spreadsheet would run as a formula are defused, since company
-names and notes often come from job postings and emails.
+Only the text is made here; whoever saves it should write UTF-8 with a byte order mark,
+since without it Excel shows Cyrillic and other non-Latin text as garbage. Cells that a
+spreadsheet would run as a formula are defused, since company names and notes often come
+from job postings and emails.
 """
 
 import csv
 import io
 from collections.abc import Iterable, Sequence
 from datetime import date
-from pathlib import Path
 
 from .models import Application, Interview
 
@@ -102,17 +102,3 @@ def interviews_csv(interviews: Iterable[Interview], apps: Sequence[Application])
             for i in interviews
         ),
     )
-
-
-def write_exports(
-    folder: Path, today: date, apps: Sequence[Application], interviews: Sequence[Interview]
-) -> list[Path]:
-    """Write applications and interviews as CSV files dated today; returns their paths."""
-    folder.mkdir(parents=True, exist_ok=True)
-    files = {
-        folder / f"applications-{today.isoformat()}.csv": applications_csv(apps),
-        folder / f"interviews-{today.isoformat()}.csv": interviews_csv(interviews, apps),
-    }
-    for path, text in files.items():
-        path.write_text(text, encoding="utf-8-sig", newline="")
-    return list(files)

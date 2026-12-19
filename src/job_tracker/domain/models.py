@@ -4,14 +4,7 @@ from datetime import date, datetime
 from enum import StrEnum
 from typing import Any
 
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    Field,
-    computed_field,
-    field_validator,
-    model_validator,
-)
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .statuses import TERMINAL_STATUSES, Status
 from .urls import clean_url
@@ -122,6 +115,24 @@ class ImportItem(NewApplication):
         return NewApplication.model_construct(**self.model_dump(exclude={"allow_duplicate"}))
 
 
+class ApplicationDraft(BaseModel):
+    """A new application with every value decided, ready to be stored as it is."""
+
+    model_config = ConfigDict(frozen=True)
+
+    company: str
+    role: str
+    company_key: str = Field(description="norm_key(company), for duplicate checks and search")
+    role_key: str = Field(description="norm_key(role)")
+    url: str | None
+    source: str | None
+    applied_on: date | None
+    status: Status
+    follow_up_on: date | None
+    follow_up_auto: bool
+    tags: list[str]
+
+
 class Application(BaseModel):
     id: int
     company: str
@@ -169,32 +180,3 @@ class Interview(BaseModel):
     notes: str | None = Field(description="How it went, questions asked, what comes next")
     created_at: datetime
     updated_at: datetime
-
-
-class InterviewWithApplication(BaseModel):
-    interview: Interview
-    company: str
-    role: str
-    status: Status = Field(description="The application's current status")
-
-
-class ApplicationDetails(BaseModel):
-    application: Application
-    notes: list[Note]
-    history: list[StatusChange]
-    interviews: list[Interview]
-
-
-class SkippedItem(BaseModel):
-    index: int = Field(description="Position of the item in the list that was passed")
-    reason: str
-
-
-class ImportResult(BaseModel):
-    created: list[Application] = Field(default_factory=list)
-    skipped: list[SkippedItem] = Field(default_factory=list)
-
-    @computed_field  # type: ignore[prop-decorator]
-    @property
-    def created_count(self) -> int:
-        return len(self.created)

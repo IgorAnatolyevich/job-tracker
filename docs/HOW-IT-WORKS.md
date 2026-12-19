@@ -78,23 +78,46 @@ folder next to the database.
 
 ## Design
 
+Four layers, each depending only on the ones below it. `tests/test_architecture.py` checks
+this from the imports, so a shortcut across layers fails the build.
+
 ```
-server.py     MCP tools, a thin layer. Expected errors become readable tool errors.
-service.py    Commands and queries: checks each one against the rules, runs it in one
-              transaction, stores the result. Takes a clock.
-statuses.py   The lifecycle: statuses, the groups the rules use, the transition table.
-reminders.py  Follow-up planning and quiet applications, as pure functions.
-interviews.py What an interview means for the status and the follow-up, as pure functions.
-analytics.py  Response analytics, as pure functions over applications and status history.
-export.py     CSV export.
-storage.py    SQLite with versioned migrations (PRAGMA user_version). No ORM.
-models.py     Pydantic models and input validation.
-urls.py       URL cleaning and job-board detection.
+job_tracker/
+  __main__.py        Startup: reads the settings, wires storage, services and server.
+  settings.py        JOB_TRACKER_DB, JOB_TRACKER_FOLLOW_UP_DAYS.
+  server.py          MCP tools, a thin layer: arguments in, JSON out. Adds tool-specific
+                     hints ("undo it with undo_status_change") to the domain's errors.
+  services/          Use cases: check a command against the rules, run it in one
+                     transaction, store the result.
+    applications.py    Adding, the status lifecycle, notes, follow-up dates.
+    interviews.py      Scheduling, recording outcomes, what is coming up.
+    reminders.py       Follow-ups due, going quiet, mark_ghosted, the daily summary.
+    reports.py         Analytics and CSV export (text only; the server saves the files).
+    tracker.py         The four services wired together.
+    context.py         What they share: storage, clock, settings, time helpers.
+  storage/           Persistence, no business rules: stores and finds what it is given.
+    repository.py      Queries over applications, notes, history, interviews.
+    database.py        The connection, transactions, applying migrations.
+    migrations.py      The schema as numbered migrations.
+    files.py           Writing export files.
+  domain/            The rules, as plain data in, data out. No SQLite, files or MCP.
+    statuses.py        Statuses, the groups the rules use, the transition table.
+    models.py          Pydantic models and input validation.
+    applications.py    A new application with every default decided.
+    reminders.py       Follow-up planning and quiet applications.
+    interviews.py      What an interview means for the status and the follow-up.
+    analytics.py       Response analytics over applications and status history.
+    export.py          CSV text, with formula-like cells defused.
+    urls.py            URL cleaning and job-board detection.
+    errors.py          Expected errors, carrying the facts behind them.
 ```
 
+The services depend on each other in one direction: `reminders` → `interviews` →
+`applications`, and `reports` on none. `applications` owns an application's status and
+follow-up date; the others change them only through it.
 Decisions worth knowing:
 
-- **Injectable clock.** The service takes a `clock` function, so tests never depend on real time.
+- **Injectable clock.** The services take a `clock` function, so tests never depend on real time.
 - **UTC timestamps, local dates.** Instants are stored as UTC ISO strings (sortable as text);
   "today" for follow-ups comes from the machine's local timezone.
 - **Status history is a table, not a column.** It is what makes the funnel numbers honest.

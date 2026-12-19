@@ -1,0 +1,112 @@
+"""The database schema, as numbered migrations. Never edit one that has shipped: add a new one.
+
+Each migration is SQL, or a function for changes SQL cannot express. ``Database`` applies the
+missing ones in order and records the count in ``PRAGMA user_version``.
+"""
+
+import sqlite3
+from collections.abc import Callable
+
+from ..domain.urls import clean_url
+
+Migration = str | Callable[[sqlite3.Connection], None]
+
+
+def _reclean_urls(conn: sqlite3.Connection) -> None:
+    """Store every URL in its current canonical form (query parameters are now sorted)."""
+    rows = conn.execute("SELECT id, url FROM applications WHERE url IS NOT NULL").fetchall()
+    for app_id, url in rows:
+        try:
+            cleaned = clean_url(url)
+        except ValueError:
+            continue  # stored before validation existed: leave it as it is
+        if cleaned != url:
+            conn.execute("UPDATE applications SET url = ? WHERE id = ?", (cleaned, app_id))
+
+
+MIGRATIONS: tuple[Migration, ...] = (
+    # 1: initial schema
+    """
+    CREATE TABLE applications (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        company        TEXT NOT NULL,
+        role           TEXT NOT NULL,
+        company_key    TEXT NOT NULL,
+        role_key       TEXT NOT NULL,
+        url            TEXT,
+        source         TEXT,
+        applied_on     TEXT,
+        status         TEXT NOT NULL,
+        posting_status TEXT NOT NULL DEFAULT 'unknown',
+        last_checked   TEXT,
+        follow_up_on   TEXT,
+        tags           TEXT NOT NULL DEFAULT '[]',
+        created_at     TEXT NOT NULL,
+        updated_at     TEXT NOT NULL
+    );
+    CREATE INDEX idx_applications_status ON applications(status);
+    CREATE INDEX idx_applications_company_role ON applications(company_key, role_key);
+
+    CREATE TABLE notes (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        application_id INTEGER NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+        created_at     TEXT NOT NULL,
+        text           TEXT NOT NULL
+    );
+
+    CREATE TABLE status_history (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        application_id INTEGER NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+        changed_at     TEXT NOT NULL,
+        from_status    TEXT,
+        to_status      TEXT NOT NULL
+    );
+    CREATE INDEX idx_status_history_application ON status_history(application_id);
+    """,
+    # 2: applied_on means "was actually sent"; URL lookup; 'ё' folds to 'е' in keys and tags
+    """
+    CREATE INDEX idx_applications_url ON applications(url);
+
+    UPDATE applications
+       SET company_key = replace(company_key, 'ё', 'е'),
+           role_key    = replace(role_key, 'ё', 'е'),
+           tags        = replace(tags, 'ё', 'е');
+
+    -- wishlist entries that were withdrawn were never sent
+    UPDATE applications SET applied_on = NULL
+     WHERE status = 'withdrawn'
+       AND EXISTS (SELECT 1 FROM status_history h
+                    WHERE h.application_id = applications.id
+                      AND h.from_status = 'wishlist' AND h.to_status = 'withdrawn');
+
+    -- entries created past the wishlist without a date were sent when they were recorded
+    UPDATE applications SET applied_on = substr(created_at, 1, 10)
+     WHERE applied_on IS NULL AND status NOT IN ('wishlist', 'withdrawn');
+    """,
+    # 3: remember whether the follow-up date was planned automatically (existing ones were not)
+    """
+    ALTER TABLE applications ADD COLUMN follow_up_auto INTEGER NOT NULL DEFAULT 0;
+    """,
+    # 4: URLs with query parameters in canonical (sorted) order
+    _reclean_urls,
+    # 5: interviews as events
+    """
+    CREATE TABLE interviews (
+        id               INTEGER PRIMARY KEY AUTOINCREMENT,
+        application_id   INTEGER NOT NULL REFERENCES applications(id) ON DELETE CASCADE,
+        scheduled_at     TEXT NOT NULL,
+        duration_minutes INTEGER,
+        kind             TEXT NOT NULL,
+        with_whom        TEXT,
+        location         TEXT,
+        outcome          TEXT NOT NULL DEFAULT 'scheduled',
+        notes            TEXT,
+        created_at       TEXT NOT NULL,
+        updated_at       TEXT NOT NULL
+    );
+    CREATE INDEX idx_interviews_application ON interviews(application_id);
+    CREATE INDEX idx_interviews_scheduled_at ON interviews(scheduled_at);
+    """,
+)
+
+SCHEMA_VERSION = len(MIGRATIONS)

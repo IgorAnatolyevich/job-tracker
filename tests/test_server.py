@@ -8,8 +8,9 @@ import pytest
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from job_tracker.server import build_server, default_db_path, follow_up_days_from_env
-from job_tracker.service import TrackerService
+from job_tracker.server import build_server
+from job_tracker.services import Tracker
+from job_tracker.settings import default_db_path, follow_up_days_from_env
 
 EXPECTED_TOOLS = {
     "add_application",
@@ -34,8 +35,8 @@ EXPECTED_TOOLS = {
 
 
 @pytest.fixture
-def server(service: TrackerService, tmp_path: Path) -> MCPServer:
-    return build_server(service, export_dir=tmp_path / "exports")
+def server(tracker: Tracker, tmp_path: Path) -> MCPServer:
+    return build_server(tracker, export_dir=tmp_path / "exports")
 
 
 def call(server: MCPServer, name: str, **arguments: Any) -> Any:
@@ -186,6 +187,7 @@ def test_bulk_import_reports_what_was_skipped_and_why(server: MCPServer) -> None
     reasons = {s["index"]: s["reason"] for s in result["skipped"]}
     assert set(reasons) == {0, 2, 3}
     assert "already tracked" in reasons[0]
+    assert result["skipped"][0]["duplicate_of"] == 1
     assert "role" in reasons[2]
     assert "not a valid http" in reasons[3]
 
@@ -220,6 +222,17 @@ def test_expected_failures_reach_the_client_with_a_readable_message(
 ) -> None:
     with pytest.raises(ToolError, match=message):
         asyncio.run(server.call_tool(tool, arguments))
+
+
+def test_errors_carry_hints_about_this_servers_tools(server: MCPServer) -> None:
+    app = call(server, "add_application", company="Acme", role="Dev", applied_on="2026-12-10")
+    with pytest.raises(ToolError, match=r"already tracked \(id 1\)\. Pass allow_duplicate"):
+        asyncio.run(server.call_tool("add_application", {"company": "acme", "role": "dev"}))
+    call(server, "update_status", application_id=app["id"], status="interview")
+    with pytest.raises(ToolError, match=r"only moves forward.*undo it with undo_status_change"):
+        asyncio.run(
+            server.call_tool("update_status", {"application_id": app["id"], "status": "screening"})
+        )
 
 
 def test_invalid_transition_message_is_readable(server: MCPServer) -> None:

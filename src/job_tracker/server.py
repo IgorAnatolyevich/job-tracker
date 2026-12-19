@@ -1,7 +1,10 @@
-"""MCP server: a thin layer that exposes TrackerService as tools."""
+"""MCP server: a thin layer that exposes the services as tools.
+
+It turns arguments into service calls and results into JSON, and adds MCP-specific hints
+(which tool to call next) to the domain's error messages.
+"""
 
 import functools
-import os
 from collections.abc import Callable
 from datetime import date, datetime
 from pathlib import Path
@@ -11,13 +14,24 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, ValidationError, WithJsonSchema
 
-from .analytics import Period
-from .errors import TrackerError, format_validation_error
-from .models import ImportItem, InterviewKind, InterviewOutcome, NewApplication, PostingStatus
-from .reminders import DEFAULT_FOLLOW_UP_DAYS, DEFAULT_QUIET_DAYS
-from .service import TrackerService
-from .statuses import Status
-from .storage import Storage
+from .domain.analytics import Period
+from .domain.errors import (
+    DuplicateApplicationError,
+    InvalidTransitionError,
+    TrackerError,
+    format_validation_error,
+)
+from .domain.models import (
+    ImportItem,
+    InterviewKind,
+    InterviewOutcome,
+    NewApplication,
+    PostingStatus,
+)
+from .domain.reminders import DEFAULT_QUIET_DAYS
+from .domain.statuses import Status
+from .services import Tracker
+from .storage.files import write_text_files
 
 INSTRUCTIONS = """\
 Tracks the user's job applications in a local database.
@@ -65,6 +79,20 @@ def _inline_schema(model: type[BaseModel]) -> dict[str, Any]:
 ImportItemArg = Annotated[dict[str, Any], WithJsonSchema(_inline_schema(ImportItem))]
 
 
+# What to do about an error, in terms of this server's tools.
+_HINTS: tuple[tuple[type[TrackerError], str], ...] = (
+    (InvalidTransitionError, "If the last change was a mistake, undo it with undo_status_change."),
+    (DuplicateApplicationError, "Pass allow_duplicate to add it anyway."),
+)
+
+
+def _message(exc: TrackerError) -> str:
+    for kind, hint in _HINTS:
+        if isinstance(exc, kind):
+            return f"{exc}. {hint}"
+    return str(exc)
+
+
 def _tool_errors[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
     """Turn expected failures into ToolError so the model sees the real reason.
 
@@ -76,15 +104,18 @@ def _tool_errors[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
         try:
             return fn(*args, **kwargs)
         except TrackerError as exc:
-            raise ToolError(str(exc)) from exc
+            raise ToolError(_message(exc)) from exc
         except ValidationError as exc:
             raise ToolError(format_validation_error(exc)) from exc
 
     return wrapper
 
 
-def build_server(service: TrackerService, export_dir: Path | None = None) -> MCPServer:
-    exports = export_dir or default_db_path().expanduser().parent / "exports"
+def build_server(tracker: Tracker, *, export_dir: Path) -> MCPServer:
+    applications = tracker.applications
+    interviews = tracker.interviews
+    reminders = tracker.reminders
+    reports = tracker.reports
     server = MCPServer("job-tracker", instructions=INSTRUCTIONS)
 
     def tool[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
@@ -115,18 +146,19 @@ def build_server(service: TrackerService, export_dir: Path | None = None) -> MCP
             follow_up_on=follow_up_on,
             tags=tags,
         )
-        return _dump(service.add_application(new, allow_duplicate=allow_duplicate))
+        return _dump(applications.add(new, allow_duplicate=allow_duplicate))
 
     @tool
     def add_applications(items: list[ImportItemArg]) -> dict[str, Any]:
         """Add many applications at once, for example when importing a pasted list.
 
         Each item accepts the same fields as add_application; at most 500 items per call.
-        One bad item or duplicate does
-        not stop the others: the result lists what was created and what was skipped, with the
-        reason. If anything unexpected fails, nothing from the batch is stored.
+        One bad item or duplicate does not stop the others: the result lists what was created
+        and what was skipped, with the reason (duplicate_of names the application already
+        tracked; resend such an item with allow_duplicate to add it anyway). If anything
+        unexpected fails, nothing from the batch is stored.
         """
-        return _dump(service.add_applications(items))
+        return _dump(applications.add_many(items))
 
     @tool
     def update_status(
@@ -140,7 +172,7 @@ def build_server(service: TrackerService, export_dir: Path | None = None) -> MCP
         wishlist entry must be applied before it can be rejected or ghosted. To fix a wrong
         change, call undo_status_change instead of moving backwards.
         """
-        return _dump(service.change_status(application_id, status, note))
+        return _dump(applications.change_status(application_id, status, note))
 
     @tool
     def undo_status_change(application_id: int) -> dict[str, Any]:
@@ -150,8 +182,7 @@ def build_server(service: TrackerService, export_dir: Path | None = None) -> MCP
         status. Only the latest change can be undone; call again to undo the one before.
         Notes are kept.
         """
-        app, undone = service.undo_status_change(application_id)
-        return {"application": _dump(app), "undone": _dump(undone)}
+        return _dump(applications.undo_status_change(application_id))
 
     @tool
     def set_reply_date(application_id: int, replied_at: datetime) -> dict[str, Any]:
@@ -163,18 +194,18 @@ def build_server(service: TrackerService, export_dir: Path | None = None) -> MCP
         Date of the company's email. Applications whose replies were recorded with
         update_status are refused: their history already has the dates.
         """
-        history = service.set_reply_date(application_id, replied_at)
+        history = applications.set_reply_date(application_id, replied_at)
         return {"application_id": application_id, "history": [_dump(h) for h in history]}
 
     @tool
     def add_note(application_id: int, text: str) -> dict[str, Any]:
         """Attach a free-text note to an application."""
-        return _dump(service.add_note(application_id, text))
+        return _dump(applications.add_note(application_id, text))
 
     @tool
     def get_application(application_id: int) -> dict[str, Any]:
         """Return one application with its notes, status history and interviews."""
-        return _dump(service.details(application_id))
+        return _dump(applications.details(application_id))
 
     @tool
     def schedule_interview(
@@ -195,7 +226,7 @@ def build_server(service: TrackerService, export_dir: Path | None = None) -> MCP
         technical, take_home or final -> interview. A follow-up is planned some days after
         the meeting unless the user set one by hand.
         """
-        interview, app = service.schedule_interview(
+        scheduled = interviews.schedule(
             application_id,
             scheduled_at,
             kind,
@@ -204,7 +235,7 @@ def build_server(service: TrackerService, export_dir: Path | None = None) -> MCP
             location=location,
             notes=notes,
         )
-        return {"interview": _dump(interview), "application": _dump(app)}
+        return _dump(scheduled)
 
     @tool
     def update_interview(
@@ -225,7 +256,7 @@ def build_server(service: TrackerService, export_dir: Path | None = None) -> MCP
         comes, use update_status (e.g. to offer or rejected).
         """
         return _dump(
-            service.update_interview(
+            interviews.update(
                 interview_id,
                 scheduled_at=scheduled_at,
                 kind=kind,
@@ -241,7 +272,7 @@ def build_server(service: TrackerService, export_dir: Path | None = None) -> MCP
     def upcoming_interviews(days: int = 7) -> list[dict[str, Any]]:
         """Scheduled interviews from today through the next N days, earliest first, with the
         company and role. days=0 means today only. Times are the user's local time."""
-        return [_dump(i) for i in service.upcoming_interviews(days)]
+        return [_dump(i) for i in interviews.upcoming(days)]
 
     @tool
     def list_applications(
@@ -255,7 +286,7 @@ def build_server(service: TrackerService, export_dir: Path | None = None) -> MCP
 
         All filters are optional and combined with AND.
         """
-        found = service.search(
+        found = applications.search(
             status=status, company=company, tag=tag, posting_status=posting_status, limit=limit
         )
         return [_dump(app) for app in found]
@@ -268,17 +299,17 @@ def build_server(service: TrackerService, export_dir: Path | None = None) -> MCP
         withdrawn or ghosted; only automatically planned dates move. Rejected and withdrawn
         applications cannot get a follow-up date.
         """
-        return _dump(service.set_follow_up(application_id, follow_up_on))
+        return _dump(applications.set_follow_up(application_id, follow_up_on))
 
     @tool
     def set_posting_status(application_id: int, posting_status: PostingStatus) -> dict[str, Any]:
         """Record whether the job posting is open, closed or unknown, and stamp today as checked."""
-        return _dump(service.set_posting_status(application_id, posting_status))
+        return _dump(applications.set_posting_status(application_id, posting_status))
 
     @tool
     def follow_ups_due(within_days: int = 0) -> list[dict[str, Any]]:
         """Open applications whose follow-up date is today or earlier (or within N days)."""
-        return [_dump(app) for app in service.follow_ups_due(within_days)]
+        return [_dump(app) for app in reminders.follow_ups_due(within_days)]
 
     @tool
     def daily_summary(quiet_days: int = DEFAULT_QUIET_DAYS) -> dict[str, Any]:
@@ -289,7 +320,7 @@ def build_server(service: TrackerService, export_dir: Path | None = None) -> MCP
         Pick quiet_days from the data when it helps: response_analytics shows how many days
         replies usually take.
         """
-        return _dump(service.daily_summary(quiet_days))
+        return _dump(reminders.daily_summary(quiet_days))
 
     @tool
     def mark_ghosted(
@@ -304,9 +335,9 @@ def build_server(service: TrackerService, export_dir: Path | None = None) -> MCP
         follow-up date; ghosted is not final, a late reply can still move it on.
         """
         if application_ids is None:
-            candidates = service.ghost_candidates(quiet_days)
+            candidates = reminders.ghost_candidates(quiet_days)
             return {"preview": True, "candidates": [_dump(q) for q in candidates]}
-        return {"preview": False, **_dump(service.mark_ghosted(application_ids, quiet_days))}
+        return {"preview": False, **_dump(reminders.mark_ghosted(application_ids, quiet_days))}
 
     @tool
     def response_analytics(
@@ -324,7 +355,7 @@ def build_server(service: TrackerService, export_dir: Path | None = None) -> MCP
         anecdotes, not trends.
         """
         return _dump(
-            service.analytics(applied_from=applied_from, applied_to=applied_to, period=period)
+            reports.analytics(applied_from=applied_from, applied_to=applied_to, period=period)
         )
 
     @tool
@@ -332,38 +363,7 @@ def build_server(service: TrackerService, export_dir: Path | None = None) -> MCP
         """Save all applications and all interviews as CSV files that open in Excel or Google
         Sheets, and return where they are. Files are named by today's date in the exports
         folder next to the database; tell the user the paths."""
-        paths = service.export_csv(exports)
+        paths = write_text_files(export_dir, reports.export_csv().files)
         return {"files": [str(p) for p in paths]}
 
     return server
-
-
-def default_db_path() -> Path:
-    override = os.environ.get("JOB_TRACKER_DB")
-    return Path(override) if override else Path.home() / ".job-tracker" / "tracker.db"
-
-
-def follow_up_days_from_env() -> int | None:
-    """JOB_TRACKER_FOLLOW_UP_DAYS: days until the automatic follow-up; 0 turns it off."""
-    raw = os.environ.get("JOB_TRACKER_FOLLOW_UP_DAYS")
-    if raw is None or not raw.strip():
-        return DEFAULT_FOLLOW_UP_DAYS
-    try:
-        days = int(raw)
-    except ValueError:
-        raise SystemExit(
-            f"JOB_TRACKER_FOLLOW_UP_DAYS must be a whole number, got {raw!r}"
-        ) from None
-    if days < 0:
-        raise SystemExit("JOB_TRACKER_FOLLOW_UP_DAYS must not be negative")
-    return days or None
-
-
-def main() -> None:
-    db = default_db_path()
-    service = TrackerService(Storage(db), follow_up_days=follow_up_days_from_env())
-    build_server(service, export_dir=db.expanduser().parent / "exports").run("stdio")
-
-
-if __name__ == "__main__":
-    main()

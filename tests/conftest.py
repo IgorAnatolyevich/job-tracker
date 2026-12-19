@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from job_tracker.service import TrackerService
+from job_tracker.services import Tracker
 from job_tracker.storage import Storage
 
 UTC_PLUS_2 = timezone(timedelta(hours=2))
@@ -34,5 +34,5 @@ def storage() -> Iterator[Storage]:
 
 
 @pytest.fixture
-def service(storage: Storage, clock: FakeClock) -> TrackerService:
-    return TrackerService(storage, clock)
+def tracker(storage: Storage, clock: FakeClock) -> Tracker:
+    return Tracker.create(storage, clock)

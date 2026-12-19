@@ -1,6 +1,15 @@
-"""Domain errors. The MCP layer turns these into tool errors with a readable message."""
+"""Domain errors: expected failures with a readable message and the facts behind it.
+
+The messages describe the rule that was broken, not how to call any particular interface;
+an interface (the MCP server) adds its own hints.
+"""
+
+from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
+
+if TYPE_CHECKING:
+    from .statuses import Status
 
 
 class TrackerError(Exception):
@@ -8,11 +17,15 @@ class TrackerError(Exception):
 
 
 class NotFoundError(TrackerError):
-    """The requested application does not exist."""
+    """The requested application or interview does not exist."""
 
 
 class DuplicateApplicationError(TrackerError):
     """The same company and role, or the same posting URL, is already tracked."""
+
+    def __init__(self, message: str, *, existing_id: int) -> None:
+        super().__init__(message)
+        self.existing_id = existing_id
 
 
 class NotAllowedError(TrackerError):
@@ -21,6 +34,19 @@ class NotAllowedError(TrackerError):
 
 class InvalidTransitionError(NotAllowedError):
     """The requested status change is not allowed."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        current: "Status",
+        target: "Status",
+        allowed: "frozenset[Status]",
+    ) -> None:
+        super().__init__(message)
+        self.current = current
+        self.target = target
+        self.allowed = allowed
 
 
 class InvalidInputError(TrackerError):

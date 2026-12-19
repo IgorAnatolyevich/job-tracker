@@ -3,8 +3,8 @@ from datetime import date
 import pytest
 from pydantic import ValidationError
 
-from job_tracker.models import ImportItem, NewApplication, norm_key
-from job_tracker.statuses import OPEN_STATUSES, TERMINAL_STATUSES, TRANSITIONS, Status
+from job_tracker.domain.models import ImportItem, NewApplication, norm_key
+from job_tracker.domain.statuses import OPEN_STATUSES, TERMINAL_STATUSES, TRANSITIONS, Status
 
 
 def test_status_defaults_to_applied_when_a_date_is_given() -> None:

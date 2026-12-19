@@ -13,7 +13,7 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 async def _session_run(db: Path, env: dict[str, str]) -> tuple[list[str], dict[str, Any]]:
     params = StdioServerParameters(
         command=sys.executable,
-        args=["-m", "job_tracker.server"],
+        args=["-m", "job_tracker"],
         env={"JOB_TRACKER_DB": str(db), **env},
     )
     with anyio.fail_after(60):
