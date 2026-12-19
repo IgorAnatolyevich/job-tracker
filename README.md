@@ -91,11 +91,7 @@ this into the file (merge it with what is there, if anything):
   "mcpServers": {
     "job-tracker": {
       "command": "uvx",
-      "args": [
-        "--from",
-        "https://github.com/IgorAnatolyevich/job-tracker/archive/refs/tags/v0.1.0.zip",
-        "job-tracker-mcp"
-      ]
+      "args": ["job-tracker-mcp"]
     }
   }
 }
@@ -107,18 +103,17 @@ takes a minute while uv downloads what it needs. Then ask: *"what can the job tr
 Using **Claude Code** instead? One command:
 
 ```bash
-claude mcp add --scope user job-tracker -- uvx --from https://github.com/IgorAnatolyevich/job-tracker/archive/refs/tags/v0.1.0.zip job-tracker-mcp
+claude mcp add --scope user job-tracker -- uvx job-tracker-mcp
 ```
 
 ### Other apps
 
-Every app needs the same two things: the command `uvx` and the arguments
-`--from https://github.com/IgorAnatolyevich/job-tracker/archive/refs/tags/v0.1.0.zip job-tracker-mcp`.
-Only where you put them differs.
+Every app needs the same thing: the command `uvx` with the argument `job-tracker-mcp`.
+Only where you put it differs.
 
 | App | Where |
 | --- | --- |
-| **ChatGPT desktop app, Codex** | `~/.codex/config.toml` (they share it), or run `codex mcp add job-tracker -- uvx --from <the link above> job-tracker-mcp`. See the TOML below. ChatGPT in the browser cannot start programs on your computer, so use the desktop app. |
+| **ChatGPT desktop app, Codex** | `~/.codex/config.toml` (they share it), or run `codex mcp add job-tracker -- uvx job-tracker-mcp`. See the TOML below. ChatGPT in the browser cannot start programs on your computer, so use the desktop app. |
 | **Gemini CLI** | `~/.gemini/settings.json`: the same `mcpServers` block as for Claude Desktop. |
 | **Cursor** | `~/.cursor/mcp.json`: the same `mcpServers` block. |
 | **VS Code (Copilot agent mode)** | *MCP: Add Server* in the command palette, or `.vscode/mcp.json` with the block under `"servers"` instead of `"mcpServers"`. |
@@ -129,7 +124,7 @@ For ChatGPT and Codex, in `~/.codex/config.toml`:
 ```toml
 [mcp_servers.job-tracker]
 command = "uvx"
-args = ["--from", "https://github.com/IgorAnatolyevich/job-tracker/archive/refs/tags/v0.1.0.zip", "job-tracker-mcp"]
+args = ["job-tracker-mcp"]
 ```
 
 How well the tracker is used depends on the model: it has to call the right tools at the
@@ -146,9 +141,15 @@ right time. Current models from the big providers do this well; small local mode
 
 ### Updating
 
-Replace `v0.1.0` in the link with the newest version from the
-[releases page](https://github.com/IgorAnatolyevich/job-tracker/releases) and restart the app.
-Your data is kept: the database is upgraded automatically.
+uvx keeps the version it downloaded first. To get the newest one, run this in a terminal and
+restart the app:
+
+```bash
+uv cache clean job-tracker-mcp
+```
+
+Your data is kept: the database is upgraded automatically. What changed in each version is on
+the [releases page](https://github.com/IgorAnatolyevich/job-tracker/releases).
 
 ## Getting started
 
@@ -168,7 +169,7 @@ Your data is kept: the database is upgraded automatically.
 
 ## More
 
-- [How it works](docs/HOW-IT-WORKS.md): every tool and rule, settings, the code's design,
+- [How it works](https://github.com/IgorAnatolyevich/job-tracker/blob/main/docs/HOW-IT-WORKS.md): every tool and rule, settings, the code's design,
   and how to develop it.
 - Found a bug or missing something? [Open an issue](https://github.com/IgorAnatolyevich/job-tracker/issues).
 
@@ -181,4 +182,4 @@ Your data is kept: the database is upgraded automatically.
 
 ## License
 
-[MIT](LICENSE): free to use, change and share.
+[MIT](https://github.com/IgorAnatolyevich/job-tracker/blob/main/LICENSE): free to use, change and share.

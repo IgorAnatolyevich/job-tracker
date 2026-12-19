@@ -1,0 +1,56 @@
+name: Release
+
+# Publishing a GitHub release (tag vX.Y.Z) uploads that version to PyPI.
+# No token is stored anywhere: PyPI trusts this workflow through OpenID Connect
+# ("trusted publishing"), configured on PyPI for this repository, this file and the
+# "pypi" environment.
+
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  pypi:
+    name: Build, check and publish to PyPI
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/job-tracker-mcp/
+    permissions:
+      contents: read
+      id-token: write  # proves to PyPI that this workflow is the one it trusts
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+
+      - name: Tag matches the version in pyproject.toml
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version=$(uv run --no-project python -c \
+            "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::release tag $TAG does not match project version $version"
+            exit 1
+          fi
+
+      - name: Tests
+        run: |
+          uv sync --locked
+          uv run pytest -q
+
+      - name: Build
+        run: uv build
+
+      - name: The built wheel installs and starts
+        run: |
+          uv run --isolated --no-project --with dist/*.whl python -c \
+            "from job_tracker.server import build_server; print('ok')"
+
+      - name: Publish
+        run: uv publish --trusted-publishing always
