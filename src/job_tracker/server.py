@@ -111,12 +111,15 @@ def _tool_errors[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
     return wrapper
 
 
-def build_server(tracker: Tracker, *, export_dir: Path) -> MCPServer:
+def build_server(tracker: Tracker, *, export_dir: Path, notice: str | None = None) -> MCPServer:
+    """``notice``: a line added to the instructions, e.g. that the data is a demo."""
     applications = tracker.applications
     interviews = tracker.interviews
     reminders = tracker.reminders
     reports = tracker.reports
-    server = MCPServer("job-tracker", instructions=INSTRUCTIONS)
+    server = MCPServer(
+        "job-tracker", instructions=f"{INSTRUCTIONS}\n{notice}\n" if notice else INSTRUCTIONS
+    )
 
     def tool[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
         """Register fn as an MCP tool with friendly error reporting."""

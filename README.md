@@ -106,6 +106,20 @@ Using **Claude Code** instead? One command:
 claude mcp add --scope user job-tracker -- uvx job-tracker-mcp
 ```
 
+### Try it without your data
+
+Add a second entry that runs the demo: five weeks of a fictional search with an offer, an
+interview tomorrow, follow-ups due and applications going quiet, all dated relative to today.
+It lives in memory and resets at every start; your own database is never opened.
+
+```json
+"job-tracker-demo": { "command": "uvx", "args": ["job-tracker-mcp", "--demo"] }
+```
+
+Then ask *"what should I do today?"* or *"how is my search going?"*. In Claude Code:
+`claude mcp add job-tracker-demo -- uvx job-tracker-mcp --demo`. Remove the entry when you
+are ready to track your own search.
+
 ### Other apps
 
 Every app needs the same thing: the command `uvx` with the argument `job-tracker-mcp`.
