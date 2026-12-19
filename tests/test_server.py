@@ -19,6 +19,7 @@ EXPECTED_TOOLS = {
     "schedule_interview",
     "update_interview",
     "upcoming_interviews",
+    "export_csv",
     "add_note",
     "get_application",
     "list_applications",
@@ -33,8 +34,8 @@ EXPECTED_TOOLS = {
 
 
 @pytest.fixture
-def server(service: TrackerService) -> MCPServer:
-    return build_server(service)
+def server(service: TrackerService, tmp_path: Path) -> MCPServer:
+    return build_server(service, export_dir=tmp_path / "exports")
 
 
 def call(server: MCPServer, name: str, **arguments: Any) -> Any:
@@ -271,3 +272,13 @@ def test_interviews_through_the_tools(server: MCPServer) -> None:
     assert updated["outcome"] == "cancelled"
     details = call(server, "get_application", application_id=app["id"])
     assert [i["outcome"] for i in details["interviews"]] == ["cancelled"]
+
+
+def test_export_through_the_tool(server: MCPServer, tmp_path: Path) -> None:
+    call(server, "add_application", company="Ёлка", role="Dev", applied_on="2026-12-10")
+    files = call(server, "export_csv")["files"]
+    assert [Path(f).name for f in files] == [
+        "applications-2026-12-18.csv",
+        "interviews-2026-12-18.csv",
+    ]
+    assert all(Path(f).parent == tmp_path / "exports" for f in files)

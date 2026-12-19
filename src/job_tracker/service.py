@@ -9,11 +9,12 @@ check still holds when the write happens, even with concurrent tool calls.
 
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime, time, timedelta
+from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
 
-from . import interviews, reminders
+from . import export, interviews, reminders
 from .analytics import Analytics, Period, build_analytics
 from .errors import (
     DuplicateApplicationError,
@@ -516,6 +517,12 @@ class TrackerService:
             waiting_for_reply=len(self._storage.search(statuses=[Status.APPLIED], limit=None)),
             quiet_days=quiet_days,
         )
+
+    def export_csv(self, folder: Path) -> list[Path]:
+        """Write every application and interview to CSV files in ``folder``."""
+        apps = sorted(self._storage.search(limit=None), key=lambda a: a.id)
+        meetings = [self._local(iv) for iv in self._storage.interviews()]
+        return export.write_exports(folder, self._today(), apps, meetings)
 
     def analytics(
         self,

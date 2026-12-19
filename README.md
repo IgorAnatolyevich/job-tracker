@@ -1,157 +1,138 @@
 # job-tracker
 
-A local-first job application tracker that you drive in plain language.
-It runs as an [MCP](https://modelcontextprotocol.io) server, so any MCP client can say
-things like *"I applied to Acme as a Senior Java Developer today"* or
-*"which applications need a follow-up this week?"*. Your data stays in a SQLite file on your machine.
+**Track your job search by talking to Claude.**
 
-> Status: early. The core (models, storage, rules, MCP tools) is done and tested.
-> Posting checks and a read-only web view are on the roadmap below.
+Tell it what happened in plain words: *"applied to Acme as a backend developer today"*,
+*"got an HR call from Globex on Tuesday at 3"*, *"Initech rejected me"*. It keeps the
+record, reminds you when to follow up, shows what is on this week, and tells you where your
+applications actually get answers.
 
-## Why
+No spreadsheet to maintain, no account to create: your data stays in one file on your
+computer.
 
-Spreadsheets and notes apps do not know what an application *is*: they cannot tell you that a
-rejected application should not be reopened, that two links point to the same posting, or how
-many of your applications ever got an answer. This project keeps those rules in code and
-lets a language model do the typing.
+```
+You:    I applied to Acme for the Senior Backend role today, here's the link:
+        https://www.linkedin.com/jobs/view/4000000001/?trackingId=...
+Claude: Added Acme / Senior Backend Developer (applied today). I'll remind you to
+        follow up next Friday if they haven't answered.
 
-## Quick start
+You:    What should I do today?
+Claude: One interview tomorrow: Globex, technical round at 15:00 with Anna.
+        Follow-ups due: Initech (sent 8 days ago, no answer).
+        Going quiet: 4 applications with no news for 2+ weeks. Mark them ghosted?
 
-Requires Python 3.13+ and [uv](https://docs.astral.sh/uv/).
-
-```bash
-uv sync
-uv run pytest          # run the tests
-uv run job-tracker-mcp # start the server on stdio
+You:    How is my search going?
+Claude: 27 applications sent, 6 answered (22%). First answers come after 3 days
+        (median). Company career pages answer twice as often as LinkedIn.
+        All 5 rejections came before any call: worth revisiting the CV.
 ```
 
-Add it to an MCP client. For Claude Desktop, open *Settings → Developer → Edit Config* and add:
+## What it does
+
+- **Remembers every application**: company, role, link (tracking junk removed), status,
+  notes, tags. Paste a whole list from your notes or a spreadsheet and it imports it.
+- **Catches duplicates**: the same company and role, or the same posting under another name.
+- **Plans follow-ups for you**: a week after you apply or after an interview, without
+  touching dates you set yourself.
+- **Keeps your interviews**: when, what kind, with whom, the call link, and how it went.
+  *"What's on this week?"* just works.
+- **Daily summary**: interviews today and tomorrow, follow-ups due, applications going quiet.
+- **Honest analytics**: reply rate by job board, tag and week; days to the first answer; at
+  which stage rejections come.
+- **Exports to CSV** for Excel or Google Sheets, whenever you want.
+- **Keeps the history honest**: statuses only move forward, and a mistake is undone rather
+  than overwritten, so the numbers stay true.
+
+## Install
+
+It is an [MCP](https://modelcontextprotocol.io) server: a small program that Claude Desktop
+(or another MCP client) starts on your computer. Setup takes about five minutes.
+
+**1. Install uv**, which downloads and runs the tracker (and Python, if you don't have it).
+
+Windows (PowerShell):
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+```
+
+macOS or Linux:
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+**2. Add the tracker to Claude Desktop.** Open *Settings → Developer → Edit Config* and put
+this into the file (merge it with what is there, if anything):
 
 ```json
 {
   "mcpServers": {
     "job-tracker": {
-      "command": "uv",
-      "args": ["--directory", "C:\\path\\to\\job-tracker", "run", "job-tracker-mcp"]
+      "command": "uvx",
+      "args": [
+        "--from",
+        "https://github.com/IgorAnatolyevich/job-tracker/archive/refs/tags/v0.1.0.zip",
+        "job-tracker-mcp"
+      ]
     }
   }
 }
 ```
 
-The database lives in `~/.job-tracker/tracker.db`. Set `JOB_TRACKER_DB` to use another file
-(`~` is expanded). A new database and its folder are created readable by you only.
+**3. Restart Claude Desktop** completely (quit it, not just close the window). The first start
+takes a minute while uv downloads what it needs. Then ask: *"what can the job tracker do?"*
 
-## Tools
-
-| Tool | What it does |
-| --- | --- |
-| `add_application` | Add one application. Status defaults to `applied` if a date is given, else `wishlist`. |
-| `add_applications` | Bulk add, for importing a pasted list. Bad items and duplicates are skipped with a reason, the rest go through. |
-| `update_status` | Move an application through its lifecycle, with an optional note. |
-| `undo_status_change` | Take back the latest status change, made by mistake. |
-| `add_note` | Attach a note. |
-| `get_application` | One application with its notes and status history. |
-| `list_applications` | Filter by status, company, tag, posting status. Newest first. |
-| `set_follow_up` / `follow_ups_due` | Plan follow-ups and list what is due (overdue included). |
-| `daily_summary` | What needs attention today: interviews today and tomorrow, interviews to record, follow-ups due, conversations under way, applications going quiet. |
-| `schedule_interview` | Add an interview (HR, technical, take-home, final) with time, people and link. Moves the application forward. |
-| `update_interview` | Reschedule, fix details, or record how it went (completed, cancelled, notes). |
-| `upcoming_interviews` | Interviews from today through the next N days. |
-| `mark_ghosted` | Lists applications with no news for `quiet_days`; called again with the chosen ids, marks them ghosted. |
-| `set_reply_date` | Record when the company replied, for an application added already answered (e.g. imported). |
-| `set_posting_status` | Mark the posting as open, closed or unknown (stamps the check date). |
-| `response_analytics` | Counts per current status; reply, interview and offer rates by job board, tag and week or month sent; days to the first reply; days per stage; how long open applications have waited; at which stage rejections come; interviews held by kind. |
-
-Analytics timings come from status changes recorded while tracking. Entries imported straight
-into a later status count as replies but are left out of the timings, since their history does
-not say when the reply came.
-
-## Rules the code enforces
-
-- Statuses: `wishlist`, `applied`, `screening`, `interview`, `offer`, `rejected`, `ghosted`, `withdrawn`.
-- Status only moves forward: `wishlist` → `applied` → `screening` → `interview` → `offer`, and
-  any stage can skip ahead. `rejected`, `ghosted` and `withdrawn` take an application out of
-  the process. An offer ends `rejected` (taken back) or `withdrawn` (declined).
-- `rejected` and `withdrawn` are final. `ghosted` is not: companies do answer late, and a late
-  reply moves it to screening or later.
-  A finished application has no follow-up date: finishing clears it, and setting one is refused.
-- A wrong change is undone with `undo_status_change`, which removes it from the history, rather
-  than corrected by moving backwards. The history stays a true record for the analytics.
-- Follow-ups plan themselves: sending an application, or moving it to screening, interview or
-  offer, sets the follow-up a week later (counted from the application date when it is sent).
-  A date you set yourself is never moved; finishing or ghosting clears any date. Set
-  `JOB_TRACKER_FOLLOW_UP_DAYS` to change the week, or to `0` to turn this off.
-- Interviews prove progress: scheduling an HR call moves the application to `screening`, any
-  other named round to `interview` (never backwards). After an interview the follow-up moves to
-  a week after it, unless you set one yourself. An interview counts as completed only once it
-  has started. Times without a timezone are your local time.
-- "No news" counts from the last recorded status change, or from the application date if there
-  was none since: an application imported a week after it was sent has been quiet for a week.
-- A wishlist entry must be applied before it can be `rejected` or `ghosted`; withdrawing it
-  means it was never sent.
-- An application date means the application was sent. Leaving the wishlist (except by
-  withdrawing) sets it to today, and so does adding an entry past the wishlist without a date.
-- Company + role identify an application (case and spacing insensitive; the Cyrillic letters
-  "yo" and "ye" count as one). The same posting URL under another name is a duplicate too.
-  Duplicates are refused unless `allow_duplicate` is set.
-- Job links are cleaned on the way in: tracking parameters are removed, LinkedIn links are reduced
-  to the posting itself, identifying parameters such as Greenhouse's `gh_jid` are kept and put
-  in a fixed order, so the same link with its parameters reordered is still a duplicate.
-- The response rate is replies / sent applications. An application counts as answered if it
-  *ever* reached screening, interview, offer or rejection, even if it later went quiet.
-- Bulk import takes up to 500 entries per call. It skips invalid entries and duplicates with a
-  reason; if anything unexpected fails, nothing from the batch is stored.
-
-## Design
-
-```
-server.py     MCP tools, a thin layer. Expected errors become readable tool errors.
-service.py    Commands and queries: checks each one against the rules, runs it in one
-              transaction, stores the result. Takes a clock.
-statuses.py   The lifecycle: statuses, the groups the rules use, the transition table.
-reminders.py  Follow-up planning and quiet applications, as pure functions.
-interviews.py What an interview means for the status and the follow-up, as pure functions.
-analytics.py  Response analytics, as pure functions over applications and status history.
-storage.py    SQLite with versioned migrations (PRAGMA user_version). No ORM.
-models.py     Pydantic models and input validation.
-urls.py       URL cleaning and job-board detection.
-```
-
-Decisions worth knowing:
-
-- **Injectable clock.** The service takes a `clock` function, so tests never depend on real time.
-- **UTC timestamps, local dates.** Instants are stored as UTC ISO strings (sortable as text);
-  "today" for follow-ups comes from the machine's local timezone.
-- **Status history is a table, not a column.** It is what makes the funnel numbers honest.
-- **Plain `sqlite3`.** The schema is a handful of statements; an ORM would only hide it.
-- **Check and write in one transaction.** Commands run in `BEGIN IMMEDIATE` transactions, so a
-  rule checked at the start still holds at the write, whether the competing call comes from
-  another thread (the MCP SDK runs sync tools on worker threads) or another process (two MCP
-  clients on the same file). The database uses WAL so readers are not blocked by a writer.
-- **Migrations are atomic.** Each migration and its `user_version` bump commit together. A
-  database written by a newer version is refused instead of being misread.
-
-## Development
+Using **Claude Code** instead? One command:
 
 ```bash
-uv run pytest
-uv run ruff check .
-uv run ruff format .
-uv run mypy
+claude mcp add --scope user job-tracker -- uvx --from https://github.com/IgorAnatolyevich/job-tracker/archive/refs/tags/v0.1.0.zip job-tracker-mcp
 ```
 
-On Windows, `uv run` reinstalls the project when dependencies change and fails while an MCP
-client is running `job-tracker-mcp.exe`. Close the client or use `uv run --no-sync`.
+### If it does not show up
 
-## Roadmap
+- **"uvx not found"** or the tracker never appears: Claude Desktop may not see the folder uv
+  was installed to. Use the full path as `"command"`: run `where uvx` (Windows) or
+  `which uvx` (macOS) in a terminal and paste the result, e.g.
+  `"C:\\Users\\you\\.local\\bin\\uvx.exe"` or `"/Users/you/.local/bin/uvx"`.
+- Still nothing: look at the log, `mcp-server-job-tracker.log`, in `%APPDATA%\Claude\logs`
+  (Windows) or `~/Library/Logs/Claude` (macOS).
 
-- [ ] `check_postings`: adapters that detect closed postings (Greenhouse, Workable, Recruitee first;
-      LinkedIn requires a login, so it stays manual)
-- [x] Bulk import (`add_applications`)
-- [ ] Date and status normalization for pasted lists (relative dates such as "2 weeks ago",
-      status names in other languages)
-- [ ] Read-only web view for phones
-- [x] CI (GitHub Actions): tests, lint, formatting and types on Linux and Windows
-- [x] Automatic follow-ups, daily summary, `mark_ghosted`
-- [x] Interviews as events (date, type, people), "what's on this week"
-- [ ] Keep the posting text and salary range when adding an application
+### Updating
+
+Replace `v0.1.0` in the link with the newest version from the
+[releases page](https://github.com/IgorAnatolyevich/job-tracker/releases) and restart Claude.
+Your data is kept: the database is upgraded automatically.
+
+## Getting started
+
+- **Import what you have.** Paste your list (from notes, a spreadsheet, anything) and say
+  *"import these applications"*. Claude turns it into entries and tells you what it skipped.
+- **Tell it what happens**, as it happens: replies, rejections, interviews, offers.
+- **Start the day with** *"what should I do today?"*
+- **Once a week**: *"how is my search going?"* and *"which applications went quiet?"*
+
+## Your data
+
+- Everything is stored in one SQLite file: `~/.job-tracker/tracker.db` (on Windows,
+  `C:\Users\<you>\.job-tracker\tracker.db`). Back it up by copying it.
+- The tracker itself never goes online. Claude, of course, sees what you tell it and what
+  the tracker answers, like anything else in your chat.
+- `export_csv` saves everything as spreadsheets in `~/.job-tracker/exports/`.
+
+## More
+
+- [How it works](docs/HOW-IT-WORKS.md): every tool and rule, settings, the code's design,
+  and how to develop it.
+- Found a bug or missing something? [Open an issue](https://github.com/IgorAnatolyevich/job-tracker/issues).
+
+### Ideas for later
+
+- Keep the posting text and salary range with an application
+- Relative dates ("2 weeks ago") and statuses in other languages when importing lists
+- Check whether postings are still open (Greenhouse, Workable, Recruitee)
+- A read-only view for your phone
+
+## License
+
+[MIT](LICENSE): free to use, change and share.

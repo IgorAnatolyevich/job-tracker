@@ -83,7 +83,8 @@ def _tool_errors[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
     return wrapper
 
 
-def build_server(service: TrackerService) -> MCPServer:
+def build_server(service: TrackerService, export_dir: Path | None = None) -> MCPServer:
+    exports = export_dir or default_db_path().expanduser().parent / "exports"
     server = MCPServer("job-tracker", instructions=INSTRUCTIONS)
 
     def tool[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
@@ -326,6 +327,14 @@ def build_server(service: TrackerService) -> MCPServer:
             service.analytics(applied_from=applied_from, applied_to=applied_to, period=period)
         )
 
+    @tool
+    def export_csv() -> dict[str, Any]:
+        """Save all applications and all interviews as CSV files that open in Excel or Google
+        Sheets, and return where they are. Files are named by today's date in the exports
+        folder next to the database; tell the user the paths."""
+        paths = service.export_csv(exports)
+        return {"files": [str(p) for p in paths]}
+
     return server
 
 
@@ -351,8 +360,9 @@ def follow_up_days_from_env() -> int | None:
 
 
 def main() -> None:
-    service = TrackerService(Storage(default_db_path()), follow_up_days=follow_up_days_from_env())
-    build_server(service).run("stdio")
+    db = default_db_path()
+    service = TrackerService(Storage(db), follow_up_days=follow_up_days_from_env())
+    build_server(service, export_dir=db.expanduser().parent / "exports").run("stdio")
 
 
 if __name__ == "__main__":
