@@ -1,12 +1,12 @@
 [project]
 name = "job-tracker"
 version = "0.1.0"
-description = "Track your job search by talking to Claude: a local MCP server for job applications"
+description = "Track your job search by talking to your AI assistant: a local MCP server for job applications"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Igor" }]
-keywords = ["mcp", "claude", "job-search", "job-tracker", "job-applications"]
+keywords = ["mcp", "claude", "chatgpt", "ai-assistant", "job-search", "job-tracker", "job-applications"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: End Users/Desktop",

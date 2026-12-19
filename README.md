@@ -1,6 +1,6 @@
 # job-tracker
 
-**Track your job search by talking to Claude.**
+**Track your job search by talking to your AI assistant: Claude, ChatGPT, Gemini, Copilot or any other app that supports MCP.**
 
 Tell it what happened in plain words: *"applied to Acme as a backend developer today"*,
 *"got an HR call from Globex on Tuesday at 3"*, *"Initech rejected me"*. It keeps the
@@ -13,16 +13,16 @@ computer.
 ```
 You:    I applied to Acme for the Senior Backend role today, here's the link:
         https://www.linkedin.com/jobs/view/4000000001/?trackingId=...
-Claude: Added Acme / Senior Backend Developer (applied today). I'll remind you to
+AI:     Added Acme / Senior Backend Developer (applied today). I'll remind you to
         follow up next Friday if they haven't answered.
 
 You:    What should I do today?
-Claude: One interview tomorrow: Globex, technical round at 15:00 with Anna.
+AI:     One interview tomorrow: Globex, technical round at 15:00 with Anna.
         Follow-ups due: Initech (sent 8 days ago, no answer).
         Going quiet: 4 applications with no news for 2+ weeks. Mark them ghosted?
 
 You:    How is my search going?
-Claude: 27 applications sent, 6 answered (22%). First answers come after 3 days
+AI:     27 applications sent, 6 answered (22%). First answers come after 3 days
         (median). Company career pages answer twice as often as LinkedIn.
         All 5 rejections came before any call: worth revisiting the CV.
 ```
@@ -43,10 +43,31 @@ Claude: 27 applications sent, 6 answered (22%). First answers come after 3 days
 - **Keeps the history honest**: statuses only move forward, and a mistake is undone rather
   than overwritten, so the numbers stay true.
 
+## Why not just ask the assistant to remember?
+
+You can, for a handful of applications. Past that, a chat's memory lets you down:
+
+- **It is not a database.** Memory and chat history are notes the model rereads and
+  rewrites. Entries get merged, summarized away or silently dropped, and nothing stops two
+  copies of the same application.
+- **Models are bad at counting.** "27 sent, 6 answered, 3 days to the first answer" has to be
+  computed, not estimated. Here the numbers come from code over the full history.
+- **Rules need code.** Statuses that only move forward, follow-ups that plan themselves,
+  "no news for 14 days": a model may follow such rules most of the time; code follows them
+  every time.
+- **Your data is yours.** It sits in one file on your computer, not inside one provider's
+  chat, and works with any assistant. Switch apps and nothing is lost; export it to a
+  spreadsheet whenever you like.
+
+The assistant does what it is good at: understanding "HR from Globex called, interview on
+Tuesday at 3" and turning it into the right calls. The tracker keeps the record straight.
+
 ## Install
 
-It is an [MCP](https://modelcontextprotocol.io) server: a small program that Claude Desktop
-(or another MCP client) starts on your computer. Setup takes about five minutes.
+It is an [MCP](https://modelcontextprotocol.io) server: a small program that your AI app
+starts on your computer. MCP is an open standard, so the same tracker works in Claude,
+ChatGPT's desktop app, Gemini CLI, VS Code, Cursor and others; the steps below use Claude
+Desktop, and [other apps](#other-apps) follow. Setup takes about five minutes.
 
 **1. Install uv**, which downloads and runs the tracker (and Python, if you don't have it).
 
@@ -89,25 +110,50 @@ Using **Claude Code** instead? One command:
 claude mcp add --scope user job-tracker -- uvx --from https://github.com/IgorAnatolyevich/job-tracker/archive/refs/tags/v0.1.0.zip job-tracker-mcp
 ```
 
+### Other apps
+
+Every app needs the same two things: the command `uvx` and the arguments
+`--from https://github.com/IgorAnatolyevich/job-tracker/archive/refs/tags/v0.1.0.zip job-tracker-mcp`.
+Only where you put them differs.
+
+| App | Where |
+| --- | --- |
+| **ChatGPT desktop app, Codex** | `~/.codex/config.toml` (they share it), or run `codex mcp add job-tracker -- uvx --from <the link above> job-tracker-mcp`. See the TOML below. ChatGPT in the browser cannot start programs on your computer, so use the desktop app. |
+| **Gemini CLI** | `~/.gemini/settings.json`: the same `mcpServers` block as for Claude Desktop. |
+| **Cursor** | `~/.cursor/mcp.json`: the same `mcpServers` block. |
+| **VS Code (Copilot agent mode)** | *MCP: Add Server* in the command palette, or `.vscode/mcp.json` with the block under `"servers"` instead of `"mcpServers"`. |
+| **LM Studio** (local models, fully offline) | *Program → Edit mcp.json*: the same `mcpServers` block. |
+
+For ChatGPT and Codex, in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.job-tracker]
+command = "uvx"
+args = ["--from", "https://github.com/IgorAnatolyevich/job-tracker/archive/refs/tags/v0.1.0.zip", "job-tracker-mcp"]
+```
+
+How well the tracker is used depends on the model: it has to call the right tools at the
+right time. Current models from the big providers do this well; small local models may miss.
+
 ### If it does not show up
 
-- **"uvx not found"** or the tracker never appears: Claude Desktop may not see the folder uv
+- **"uvx not found"** or the tracker never appears: the app may not see the folder uv
   was installed to. Use the full path as `"command"`: run `where uvx` (Windows) or
   `which uvx` (macOS) in a terminal and paste the result, e.g.
   `"C:\\Users\\you\\.local\\bin\\uvx.exe"` or `"/Users/you/.local/bin/uvx"`.
-- Still nothing: look at the log, `mcp-server-job-tracker.log`, in `%APPDATA%\Claude\logs`
+- Still nothing in Claude Desktop: look at the log, `mcp-server-job-tracker.log`, in `%APPDATA%\Claude\logs`
   (Windows) or `~/Library/Logs/Claude` (macOS).
 
 ### Updating
 
 Replace `v0.1.0` in the link with the newest version from the
-[releases page](https://github.com/IgorAnatolyevich/job-tracker/releases) and restart Claude.
+[releases page](https://github.com/IgorAnatolyevich/job-tracker/releases) and restart the app.
 Your data is kept: the database is upgraded automatically.
 
 ## Getting started
 
 - **Import what you have.** Paste your list (from notes, a spreadsheet, anything) and say
-  *"import these applications"*. Claude turns it into entries and tells you what it skipped.
+  *"import these applications"*. The assistant turns it into entries and tells you what it skipped.
 - **Tell it what happens**, as it happens: replies, rejections, interviews, offers.
 - **Start the day with** *"what should I do today?"*
 - **Once a week**: *"how is my search going?"* and *"which applications went quiet?"*
@@ -116,7 +162,7 @@ Your data is kept: the database is upgraded automatically.
 
 - Everything is stored in one SQLite file: `~/.job-tracker/tracker.db` (on Windows,
   `C:\Users\<you>\.job-tracker\tracker.db`). Back it up by copying it.
-- The tracker itself never goes online. Claude, of course, sees what you tell it and what
+- The tracker itself never goes online. Your AI assistant, of course, sees what you tell it and what
   the tracker answers, like anything else in your chat.
 - `export_csv` saves everything as spreadsheets in `~/.job-tracker/exports/`.
 
