@@ -120,6 +120,22 @@ Then ask *"what should I do today?"* or *"how is my search going?"*. In Claude C
 `claude mcp add job-tracker-demo -- uvx job-tracker-mcp --demo`. Remove the entry when you
 are ready to track your own search.
 
+### See it on a dashboard
+
+```
+uvx job-tracker-mcp --web
+```
+
+opens a read-only dashboard in your browser: key numbers, what to do today, a board by
+status where applications without news for a week turn amber and after two weeks red, and
+the analytics as charts. Click a card for its full history. It refreshes on its own while
+you talk to the assistant. Add `--demo` to see it with the fictional search.
+
+![The dashboard on the demo data](https://raw.githubusercontent.com/IgorAnatolyevich/job-tracker/main/docs/dashboard.png)
+
+It listens on 127.0.0.1 only (port 8765, or `--port`), answers only reads, and refuses
+requests for any other host name, so neither other computers nor web pages can get at it.
+
 ### Other apps
 
 Every app needs the same thing: the command `uvx` with the argument `job-tracker-mcp`.

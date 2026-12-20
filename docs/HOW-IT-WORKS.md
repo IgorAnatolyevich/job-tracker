@@ -85,6 +85,8 @@ this from the imports, so a shortcut across layers fails the build.
 job_tracker/
   __main__.py        Startup: reads the settings, wires storage, services and server.
   demo.py            The --demo search: fictional data in memory, dated relative to today.
+  web/               The --web dashboard: a read-only local HTTP server over the services,
+                     and a static page (no inline script, text never parsed as HTML).
   settings.py        JOB_TRACKER_DB, JOB_TRACKER_FOLLOW_UP_DAYS.
   server.py          MCP tools, a thin layer: arguments in, JSON out. Adds tool-specific
                      hints ("undo it with undo_status_change") to the domain's errors.

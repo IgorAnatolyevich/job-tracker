@@ -1,5 +1,6 @@
 """The server starts the way an MCP client starts it: a process speaking MCP over stdio."""
 
+import subprocess
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -61,3 +62,15 @@ def test_demo_mode_serves_fictional_data_and_never_opens_the_real_database(
     assert companies == ["Globex"]
     assert "DEMO" in instructions
     assert not db.exists() and not db.parent.exists()
+
+
+def test_web_options_need_web() -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "job_tracker", "--port", "9000"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 2
+    assert "go with --web" in result.stderr

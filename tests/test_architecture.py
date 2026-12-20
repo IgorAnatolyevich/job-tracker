@@ -1,4 +1,4 @@
-"""The layers only depend downwards: server -> services -> storage -> domain.
+"""The layers only depend downwards: server, web -> services -> storage -> domain.
 
 Checked from the source, so a shortcut across layers fails the build instead of creeping in.
 """
@@ -16,11 +16,14 @@ FORBIDDEN = {
         "job_tracker.storage",
         "job_tracker.services",
         "job_tracker.server",
+        "job_tracker.web",
         "mcp",
         "sqlite3",
     ),
-    "storage": ("job_tracker.services", "job_tracker.server", "mcp"),
-    "services": ("job_tracker.server", "mcp", "sqlite3", "os"),
+    "storage": ("job_tracker.services", "job_tracker.server", "job_tracker.web", "mcp"),
+    "services": ("job_tracker.server", "job_tracker.web", "mcp", "sqlite3", "os"),
+    # The dashboard only reads through the services, like the MCP server.
+    "web": ("job_tracker.storage", "job_tracker.server", "mcp", "sqlite3"),
 }
 
 
