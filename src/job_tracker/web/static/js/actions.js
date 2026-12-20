@@ -6,14 +6,17 @@ import { toast } from "./toast.js";
 
 // Called after every change, to redraw the page.
 let refresh = async () => {};
-export const onChange = (fn) => { refresh = fn; };
+export const onChange = (fn) => {
+  refresh = fn;
+};
 
 export async function moveTo(app, status) {
   try {
     await moveStatus(app.id, status);
     await refresh();
-    toast(`${app.company}: ${label(app.status)} → ${label(status)}`, "Undo",
-      () => undo(app, app.status, status));
+    toast(`${app.company}: ${label(app.status)} → ${label(status)}`, "Undo", () =>
+      undo(app, app.status, status),
+    );
     return true;
   } catch (err) {
     toast(`Could not move ${app.company}: ${err.message}`);

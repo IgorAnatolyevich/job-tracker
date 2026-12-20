@@ -10,6 +10,7 @@ eye, and anything new it finds becomes a point here, or better, a test.
 - [ ] `uv run ruff check .` and `uv run ruff format --check .`: no findings.
 - [ ] `uv run mypy`: no findings (strict).
 - [ ] ESLint over `web/static/js`: no findings.
+- [ ] Prettier over the page (`js`, `css`, `html`): formatted.
 - [ ] `tests/test_architecture.py`:
   - imports only go down: interfaces → services → storage → domain;
   - only the domain decides what is allowed (raises `NotAllowedError` and its kind);

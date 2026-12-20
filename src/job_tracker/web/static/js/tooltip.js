@@ -13,7 +13,9 @@ function showTip(event, title, lines) {
   tip.style.top = `${Math.min(event.clientY + PAD, window.innerHeight - rect.height - PAD)}px`;
 }
 
-export const hideTip = () => { $("tooltip").hidden = true; };
+export const hideTip = () => {
+  $("tooltip").hidden = true;
+};
 
 // Show a tooltip while the pointer is over the node.
 export function withTip(node, title, lines) {

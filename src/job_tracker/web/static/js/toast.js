@@ -10,13 +10,24 @@ export function toast(message, action, onAction) {
   const box = $("toast");
   const parts = [el("span", { text: message })];
   if (action) {
-    parts.push(el("button", { type: "button", text: action, onclick: () => {
-      box.hidden = true;
-      onAction();
-    } }));
+    parts.push(
+      el("button", {
+        type: "button",
+        text: action,
+        onclick: () => {
+          box.hidden = true;
+          onAction();
+        },
+      }),
+    );
   }
   box.replaceChildren(...parts);
   box.hidden = false;
   clearTimeout(timer);
-  timer = setTimeout(() => { box.hidden = true; }, action ? SHOW_WITH_ACTION_MS : SHOW_MS);
+  timer = setTimeout(
+    () => {
+      box.hidden = true;
+    },
+    action ? SHOW_WITH_ACTION_MS : SHOW_MS,
+  );
 }

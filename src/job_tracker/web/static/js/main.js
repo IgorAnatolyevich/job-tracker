@@ -24,7 +24,8 @@ async function load() {
     $("error").hidden = true;
     $("updated").textContent = `Updated ${fmtTime(new Date())}`;
   } catch (err) {
-    $("error").textContent = `Could not load the data: ${err.message}. Is the dashboard still running?`;
+    $("error").textContent =
+      `Could not load the data: ${err.message}. Is the dashboard still running?`;
     $("error").hidden = false;
   }
 }
@@ -46,10 +47,16 @@ function render({ demo, read_only: readOnly, summary, board, analytics }) {
 let resizeTimer = 0;
 window.addEventListener("resize", () => {
   clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(() => { if (lastAnalytics) renderWeekly(lastAnalytics); }, RESIZE_SETTLE_MS);
+  resizeTimer = setTimeout(() => {
+    if (lastAnalytics) renderWeekly(lastAnalytics);
+  }, RESIZE_SETTLE_MS);
 });
-document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
-setInterval(() => { if (!document.hidden && !isDragging()) load(); }, REFRESH_MS);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) load();
+});
+setInterval(() => {
+  if (!document.hidden && !isDragging()) load();
+}, REFRESH_MS);
 
 onChange(load);
 initDrawer();

@@ -184,8 +184,15 @@ uv run ruff format .
 uv run mypy
 ```
 
-The dashboard's script modules are checked by ESLint in CI (`eslint.config.js`, run with
-`npx eslint@<version>`, no packages to install). Before calling a change done, go through
+The dashboard's files are checked in CI by ESLint (`eslint.config.js`) and Prettier
+(`.prettierrc.json`), run with `npx` at the versions pinned in `.github/workflows/ci.yml`;
+there are no packages to install. With Node.js, the same locally:
+
+```bash
+npx eslint@10.17.0 --max-warnings 0
+npx prettier@3.10.3 --write "src/job_tracker/web/static/**/*.{js,css,html}"
+```
+ Before calling a change done, go through
 [the checklist](CHECKLIST.md).
 
 To run your working copy in Claude Desktop, point the config at it:

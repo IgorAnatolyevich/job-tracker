@@ -45,44 +45,81 @@ function facts(app) {
     ["Tags", app.tags.length ? app.tags.join(", ") : "–"],
     ["Link", link],
   ];
-  return el("dl", { class: "facts" }, rows.flatMap(([k, v]) => [el("dt", { text: k }), el("dd", {}, v)]));
+  return el(
+    "dl",
+    { class: "facts" },
+    rows.flatMap(([k, v]) => [el("dt", { text: k }), el("dd", {}, v)]),
+  );
 }
 
 // Status changes, notes and interviews together, newest first.
 function timeline(details) {
   const statusText = (h) =>
-    h.from_status ? `${label(h.from_status)} → ${label(h.to_status)}` : `Added as ${label(h.to_status)}`;
-  const meetingText = (i) => [
-    `${meetingName(i.kind)}${i.with_whom ? ` with ${i.with_whom}` : ""} (${i.outcome})`, i.notes,
-  ].filter(Boolean).join("\n");
+    h.from_status
+      ? `${label(h.from_status)} → ${label(h.to_status)}`
+      : `Added as ${label(h.to_status)}`;
+  const meetingText = (i) =>
+    [`${meetingName(i.kind)}${i.with_whom ? ` with ${i.with_whom}` : ""} (${i.outcome})`, i.notes]
+      .filter(Boolean)
+      .join("\n");
   const events = [
     ...details.history.map((h) => ({ at: h.changed_at, kind: "status", text: statusText(h) })),
     ...details.notes.map((n) => ({ at: n.created_at, kind: "note", text: n.text })),
-    ...details.interviews.map((i) => ({ at: i.scheduled_at, kind: "interview", text: meetingText(i) })),
+    ...details.interviews.map((i) => ({
+      at: i.scheduled_at,
+      kind: "interview",
+      text: meetingText(i),
+    })),
   ].sort((a, b) => new Date(b.at) - new Date(a.at));
-  return el("ul", { class: "timeline" }, events.map((e) =>
-    el("li", { class: `ev-${e.kind}` },
-      el("div", { class: "when", text: fmtDateTime(e.at) }),
-      el("div", { class: "text", text: e.text }))));
+  return el(
+    "ul",
+    { class: "timeline" },
+    events.map((e) =>
+      el(
+        "li",
+        { class: `ev-${e.kind}` },
+        el("div", { class: "when", text: fmtDateTime(e.at) }),
+        el("div", { class: "text", text: e.text }),
+      ),
+    ),
+  );
 }
 
 // A button per allowed move, and one to undo the latest change.
 function moveControls(app, moves, history) {
   if (session.readOnly) return null;
   const last = history[history.length - 1];
-  const reopen = async (done) => { if (await done) openApp(app.id); };
+  const reopen = async (done) => {
+    if (await done) openApp(app.id);
+  };
   const buttons = moves.map((s) =>
-    el("button", { type: "button", class: "pill", text: label(s), onclick: () => reopen(moveTo(app, s)) }));
+    el("button", {
+      type: "button",
+      class: "pill",
+      text: label(s),
+      onclick: () => reopen(moveTo(app, s)),
+    }),
+  );
   const undoButton = last?.from_status
-    ? el("button", { type: "button", class: "pill ghost",
-      text: `Undo ${label(last.from_status)} → ${label(last.to_status)}`,
-      onclick: () => reopen(undo(app, last.from_status, last.to_status)) })
+    ? el("button", {
+        type: "button",
+        class: "pill ghost",
+        text: `Undo ${label(last.from_status)} → ${label(last.to_status)}`,
+        onclick: () => reopen(undo(app, last.from_status, last.to_status)),
+      })
     : null;
   if (!buttons.length && !undoButton) return null;
-  return el("div", { class: "moves" },
+  return el(
+    "div",
+    { class: "moves" },
     el("h3", { text: "Move to" }),
-    el("div", { class: "pills" }, buttons.length ? buttons : el("span", { class: "muted", text: "Final status" })),
-    undoButton ? el("div", { class: "pills" }, undoButton) : null);
+    el(
+      "div",
+      { class: "pills" },
+      buttons.length ? buttons : el("span", { class: "muted", text: "Final status" }),
+    ),
+    undoButton ? el("div", { class: "pills" }, undoButton) : null,
+  );
 }
 
 function closeDrawer() {

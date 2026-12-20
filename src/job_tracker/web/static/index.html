@@ -1,66 +1,66 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Job search</title>
-<link rel="stylesheet" href="/style.css">
-<script type="module" src="/js/main.js"></script>
-</head>
-<body>
-<header class="top">
-  <div>
-    <h1>Job search <span id="demo" class="badge" hidden>Demo data</span></h1>
-    <p class="muted" id="today"></p>
-  </div>
-  <p class="muted small" id="updated" aria-live="polite"></p>
-</header>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Job search</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/js/main.js"></script>
+  </head>
+  <body>
+    <header class="top">
+      <div>
+        <h1>Job search <span id="demo" class="badge" hidden>Demo data</span></h1>
+        <p class="muted" id="today"></p>
+      </div>
+      <p class="muted small" id="updated" aria-live="polite"></p>
+    </header>
 
-<main>
-  <p id="error" class="error" role="alert" hidden></p>
+    <main>
+      <p id="error" class="error" role="alert" hidden></p>
 
-  <section class="kpis" id="kpis" aria-label="Key numbers"></section>
+      <section class="kpis" id="kpis" aria-label="Key numbers"></section>
 
-  <section aria-labelledby="today-h">
-    <h2 id="today-h">Today</h2>
-    <div class="today" id="todo"></div>
-  </section>
+      <section aria-labelledby="today-h">
+        <h2 id="today-h">Today</h2>
+        <div class="today" id="todo"></div>
+      </section>
 
-  <section aria-labelledby="board-h">
-    <div class="section-head">
-      <h2 id="board-h">Board</h2>
-      <ul class="legend small" aria-label="Card colors">
-        <li><span class="swatch warn"></span><span id="legend-quiet">quiet</span></li>
-        <li><span class="swatch crit"></span><span id="legend-stale">long quiet</span></li>
-        <li class="hint" id="drag-hint">drag a card to move it</li>
-      </ul>
-    </div>
-    <div class="board" id="board"></div>
-    <div class="dropzones" id="dropzones"></div>
-    <details class="closed">
-      <summary id="closed-summary">Closed</summary>
-      <div class="closed-list" id="closed"></div>
-    </details>
-  </section>
+      <section aria-labelledby="board-h">
+        <div class="section-head">
+          <h2 id="board-h">Board</h2>
+          <ul class="legend small" aria-label="Card colors">
+            <li><span class="swatch warn"></span><span id="legend-quiet">quiet</span></li>
+            <li><span class="swatch crit"></span><span id="legend-stale">long quiet</span></li>
+            <li class="hint" id="drag-hint">drag a card to move it</li>
+          </ul>
+        </div>
+        <div class="board" id="board"></div>
+        <div class="dropzones" id="dropzones"></div>
+        <details class="closed">
+          <summary id="closed-summary">Closed</summary>
+          <div class="closed-list" id="closed"></div>
+        </details>
+      </section>
 
-  <section aria-labelledby="stats-h">
-    <h2 id="stats-h">Analytics</h2>
-    <div class="charts">
-      <figure class="card chart" id="weekly"></figure>
-      <figure class="card chart" id="sources"></figure>
-      <figure class="card chart" id="rejections"></figure>
-      <figure class="card chart" id="stages"></figure>
-    </div>
-  </section>
-</main>
+      <section aria-labelledby="stats-h">
+        <h2 id="stats-h">Analytics</h2>
+        <div class="charts">
+          <figure class="card chart" id="weekly"></figure>
+          <figure class="card chart" id="sources"></figure>
+          <figure class="card chart" id="rejections"></figure>
+          <figure class="card chart" id="stages"></figure>
+        </div>
+      </section>
+    </main>
 
-<div class="tooltip" id="tooltip" role="tooltip" hidden></div>
-<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+    <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+    <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
-<div class="drawer-backdrop" id="backdrop" hidden></div>
-<aside class="drawer" id="drawer" aria-label="Application" hidden>
-  <button class="close" id="close" type="button" aria-label="Close">×</button>
-  <div id="drawer-body"></div>
-</aside>
-</body>
+    <div class="drawer-backdrop" id="backdrop" hidden></div>
+    <aside class="drawer" id="drawer" aria-label="Application" hidden>
+      <button class="close" id="close" type="button" aria-label="Close">×</button>
+      <div id="drawer-body"></div>
+    </aside>
+  </body>
 </html>

@@ -1,18 +1,35 @@
 // Names and dates as the page shows them.
 
 const LABEL = {
-  wishlist: "Wishlist", applied: "Applied", screening: "Screening", interview: "Interview",
-  offer: "Offer", rejected: "Rejected", ghosted: "Ghosted", withdrawn: "Withdrawn",
-  hr: "HR call", technical: "Technical", take_home: "Take-home", final: "Final", other: "Meeting",
+  wishlist: "Wishlist",
+  applied: "Applied",
+  screening: "Screening",
+  interview: "Interview",
+  offer: "Offer",
+  rejected: "Rejected",
+  ghosted: "Ghosted",
+  withdrawn: "Withdrawn",
+  hr: "HR call",
+  technical: "Technical",
+  take_home: "Take-home",
+  final: "Final",
+  other: "Meeting",
   unknown: "Unknown",
 };
 const MEETING = {
-  hr: "HR call", technical: "Technical interview", take_home: "Take-home task",
-  final: "Final interview", other: "Meeting",
+  hr: "HR call",
+  technical: "Technical interview",
+  take_home: "Take-home task",
+  final: "Final interview",
+  other: "Meeting",
 };
 const SOURCE = {
-  linkedin: "LinkedIn", greenhouse: "Greenhouse", workable: "Workable", recruitee: "Recruitee",
-  other: "Company site", none: "No link",
+  linkedin: "LinkedIn",
+  greenhouse: "Greenhouse",
+  workable: "Workable",
+  recruitee: "Recruitee",
+  other: "Company site",
+  none: "No link",
 };
 const LOCALE = "en-GB";
 const DAY_MS = 86400000;
@@ -27,12 +44,21 @@ export const parseDay = (iso) => new Date(`${iso}T00:00:00`);
 export const fmtDay = (iso) =>
   parseDay(iso).toLocaleDateString(LOCALE, { day: "numeric", month: "short" });
 export const fmtLongDay = (iso) =>
-  parseDay(iso).toLocaleDateString(LOCALE, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  parseDay(iso).toLocaleDateString(LOCALE, {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
 export const fmtTime = (date) =>
   date.toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" });
 export const fmtDateTime = (iso) =>
   new Date(iso).toLocaleString(LOCALE, {
-    weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
   });
 
 // "today 15:00", "tomorrow 10:00", or the full date for anything further away.
