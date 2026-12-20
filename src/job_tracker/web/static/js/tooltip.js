@@ -4,7 +4,7 @@ import { $, el } from "./dom.js";
 
 const PAD = 12;
 
-export function showTip(event, title, lines) {
+function showTip(event, title, lines) {
   const tip = $("tooltip");
   tip.replaceChildren(el("b", { text: title }), ...lines.map((l) => el("div", { text: l })));
   tip.hidden = false;

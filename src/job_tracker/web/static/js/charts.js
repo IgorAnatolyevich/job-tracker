@@ -8,7 +8,6 @@ import { withTip } from "./tooltip.js";
 const WEEKLY = { minWidth: 320, padding: 34, height: 210, left: 28, bottom: 22, top: 8, maxBar: 36 };
 const CORNER = 4; // rounded data ends
 const GAP = 2; // surface gap between stacked segments
-const STAGES = ["applied", "screening", "interview", "offer"];
 
 // -- frame -------------------------------------------------------------------------------
 
@@ -28,7 +27,8 @@ const empty = (text) => el("p", { class: "empty", text });
 
 // -- applications per week: stacked columns ------------------------------------------------
 
-export function renderWeekly(periods) {
+export function renderWeekly(analytics) {
+  const periods = analytics.by_period;
   const title = "Applications per week";
   if (!periods.length) {
     chartFrame("weekly", title, "", empty("No applications sent yet"));
@@ -149,8 +149,9 @@ export function renderRejections(analytics) {
     dataTable(["Stage", "Rejections"], entries.map(([s, c]) => [stageName(s), c])));
 }
 
-export function renderStages(analytics) {
-  const entries = STAGES.filter((s) => analytics.days_in_stage[s]?.count)
+// ``stages``: the steps of the process, in order, as the board has them.
+export function renderStages(analytics, stages) {
+  const entries = stages.filter((s) => analytics.days_in_stage[s]?.count)
     .map((s) => [s, analytics.days_in_stage[s]]);
   const rows = entries.map(([stage, d]) => ({
     name: label(stage), value: d.median_days, shown: `${d.median_days} d`,

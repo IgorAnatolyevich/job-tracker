@@ -37,16 +37,16 @@ function render({ demo, read_only: readOnly, summary, board, analytics }) {
   renderToday(summary);
   renderBoard(board, summary.today);
   lastAnalytics = analytics;
-  renderWeekly(analytics.by_period);
+  renderWeekly(analytics);
   renderSources(analytics);
   renderRejections(analytics);
-  renderStages(analytics);
+  renderStages(analytics, board.columns);
 }
 
 let resizeTimer = 0;
 window.addEventListener("resize", () => {
   clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(() => { if (lastAnalytics) renderWeekly(lastAnalytics.by_period); }, RESIZE_SETTLE_MS);
+  resizeTimer = setTimeout(() => { if (lastAnalytics) renderWeekly(lastAnalytics); }, RESIZE_SETTLE_MS);
 });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
 setInterval(() => { if (!document.hidden && !isDragging()) load(); }, REFRESH_MS);

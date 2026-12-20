@@ -6,7 +6,15 @@ The clock starts on Friday 18 December 2026, 12:00 at UTC+2.
 from datetime import date, datetime, timedelta, timezone
 
 from job_tracker.domain.applications import draft_application
-from job_tracker.domain.models import Application, ApplicationDraft, NewApplication
+from job_tracker.domain.models import (
+    Application,
+    ApplicationDraft,
+    Interview,
+    InterviewKind,
+    InterviewOutcome,
+    NewApplication,
+    PostingStatus,
+)
 from job_tracker.domain.statuses import Status
 from job_tracker.services import Tracker
 
@@ -31,6 +39,52 @@ class FakeClock:
 def at(day: int, hour: int = 15, minute: int = 0) -> datetime:
     """A moment in December 2026, local time."""
     return datetime(2026, 12, day, hour, minute, tzinfo=UTC_PLUS_2)
+
+
+def application(
+    status: Status = Status.APPLIED, follow_up_on: date | None = None, *, auto: bool = False
+) -> Application:
+    """An application as storage returns it, for the pure domain rules; sent on 1 December."""
+    stamp = datetime(2026, 12, 1, 9, 0, tzinfo=UTC_PLUS_2)
+    return Application(
+        id=1,
+        company="Acme",
+        role="Dev",
+        url=None,
+        source=None,
+        applied_on=date(2026, 12, 1),
+        status=status,
+        posting_status=PostingStatus.UNKNOWN,
+        last_checked=None,
+        follow_up_on=follow_up_on,
+        follow_up_auto=auto,
+        tags=[],
+        created_at=stamp,
+        updated_at=stamp,
+    )
+
+
+def interview(
+    starts: datetime,
+    kind: InterviewKind = InterviewKind.TECHNICAL,
+    *,
+    minutes: int | None = None,
+    outcome: InterviewOutcome = InterviewOutcome.SCHEDULED,
+) -> Interview:
+    """A meeting as storage returns it, for the pure domain rules."""
+    return Interview(
+        id=1,
+        application_id=1,
+        scheduled_at=starts,
+        duration_minutes=minutes,
+        kind=kind,
+        with_whom=None,
+        location=None,
+        outcome=outcome,
+        notes=None,
+        created_at=starts,
+        updated_at=starts,
+    )
 
 
 def add(

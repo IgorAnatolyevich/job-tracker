@@ -5,31 +5,10 @@ from datetime import date, datetime
 import pytest
 
 from job_tracker.domain import reminders
-from job_tracker.domain.models import Application, PostingStatus, StatusChange
+from job_tracker.domain.models import Application, StatusChange
 from job_tracker.domain.statuses import Status
 
-from ..builders import UTC_PLUS_2
-
-
-def _app(status: Status, follow_up_on: date | None = None, *, auto: bool = False) -> Application:
-    stamp = datetime(2026, 12, 1, 9, 0, tzinfo=UTC_PLUS_2)
-    return Application(
-        id=1,
-        company="Acme",
-        role="Dev",
-        url=None,
-        source=None,
-        applied_on=date(2026, 12, 1),
-        status=status,
-        posting_status=PostingStatus.UNKNOWN,
-        last_checked=None,
-        follow_up_on=follow_up_on,
-        follow_up_auto=auto,
-        tags=[],
-        created_at=stamp,
-        updated_at=stamp,
-    )
-
+from ..builders import UTC_PLUS_2, application
 
 TODAY = date(2026, 12, 18)
 
@@ -37,13 +16,13 @@ TODAY = date(2026, 12, 18)
 @pytest.mark.parametrize(
     ("app", "expected"),
     [
-        (_app(Status.SCREENING), (date(2026, 12, 25), True)),
-        (_app(Status.SCREENING, date(2026, 12, 19), auto=True), (date(2026, 12, 25), True)),
-        (_app(Status.SCREENING, date(2026, 12, 19)), (date(2026, 12, 19), False)),
-        (_app(Status.GHOSTED, date(2026, 12, 19)), (None, False)),
-        (_app(Status.REJECTED, date(2026, 12, 19), auto=True), (None, False)),
-        (_app(Status.WISHLIST, date(2026, 12, 19), auto=True), (None, False)),
-        (_app(Status.WISHLIST, date(2026, 12, 19)), (date(2026, 12, 19), False)),
+        (application(Status.SCREENING), (date(2026, 12, 25), True)),
+        (application(Status.SCREENING, date(2026, 12, 19), auto=True), (date(2026, 12, 25), True)),
+        (application(Status.SCREENING, date(2026, 12, 19)), (date(2026, 12, 19), False)),
+        (application(Status.GHOSTED, date(2026, 12, 19)), (None, False)),
+        (application(Status.REJECTED, date(2026, 12, 19), auto=True), (None, False)),
+        (application(Status.WISHLIST, date(2026, 12, 19), auto=True), (None, False)),
+        (application(Status.WISHLIST, date(2026, 12, 19)), (date(2026, 12, 19), False)),
     ],
 )
 def test_follow_up_after_change(app: Application, expected: tuple[date | None, bool]) -> None:
@@ -51,14 +30,16 @@ def test_follow_up_after_change(app: Application, expected: tuple[date | None, b
 
 
 def test_follow_up_after_change_when_turned_off() -> None:
-    assert reminders.follow_up_after_change(_app(Status.APPLIED), today=TODAY, days=None) == (
+    assert reminders.follow_up_after_change(
+        application(Status.APPLIED), today=TODAY, days=None
+    ) == (
         None,
         False,
     )
 
 
 def test_quiet_applications_use_the_latest_real_change() -> None:
-    app = _app(Status.SCREENING)
+    app = application(Status.SCREENING)
     history = [
         StatusChange(
             application_id=1,

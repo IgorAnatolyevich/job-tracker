@@ -1,4 +1,4 @@
-"""Tests."""
+"""Cleaning job links and telling which job board they come from."""
 
 import pytest
 

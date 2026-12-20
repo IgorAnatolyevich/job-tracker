@@ -10,21 +10,21 @@ let lastFocus = null;
 
 export async function openApp(id) {
   lastFocus = document.activeElement;
-  let d;
+  let details;
   try {
-    d = await fetchApplication(id);
+    details = await fetchApplication(id);
   } catch (err) {
     toast(`Could not open the application: ${err.message}`);
     return;
   }
-  const app = d.application;
+  const app = details.application;
   $("drawer-body").replaceChildren(
     el("h2", { text: app.company }),
     el("p", { class: "role", text: app.role }),
     facts(app),
-    moveControls(app, d.moves, d.history),
+    moveControls(app, details.moves, details.history),
     el("h3", { text: "History" }),
-    timeline(d),
+    timeline(details),
   );
   $("drawer").hidden = false;
   $("backdrop").hidden = false;
@@ -49,16 +49,16 @@ function facts(app) {
 }
 
 // Status changes, notes and interviews together, newest first.
-function timeline(d) {
+function timeline(details) {
   const statusText = (h) =>
     h.from_status ? `${label(h.from_status)} → ${label(h.to_status)}` : `Added as ${label(h.to_status)}`;
   const meetingText = (i) => [
     `${meetingName(i.kind)}${i.with_whom ? ` with ${i.with_whom}` : ""} (${i.outcome})`, i.notes,
   ].filter(Boolean).join("\n");
   const events = [
-    ...d.history.map((h) => ({ at: h.changed_at, kind: "status", text: statusText(h) })),
-    ...d.notes.map((n) => ({ at: n.created_at, kind: "note", text: n.text })),
-    ...d.interviews.map((i) => ({ at: i.scheduled_at, kind: "interview", text: meetingText(i) })),
+    ...details.history.map((h) => ({ at: h.changed_at, kind: "status", text: statusText(h) })),
+    ...details.notes.map((n) => ({ at: n.created_at, kind: "note", text: n.text })),
+    ...details.interviews.map((i) => ({ at: i.scheduled_at, kind: "interview", text: meetingText(i) })),
   ].sort((a, b) => new Date(b.at) - new Date(a.at));
   return el("ul", { class: "timeline" }, events.map((e) =>
     el("li", { class: `ev-${e.kind}` },

@@ -37,6 +37,8 @@ def _create_private(db: Path) -> None:
 
 
 class Database:
+    """One SQLite connection, migrated to the current schema, with nested transactions."""
+
     def __init__(
         self, path: str | Path = ":memory:", *, busy_timeout: float = DEFAULT_BUSY_TIMEOUT
     ) -> None:
