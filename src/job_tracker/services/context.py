@@ -8,7 +8,7 @@ import functools
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, time, tzinfo
-from typing import Any, Concatenate, Protocol
+from typing import Any, Concatenate
 
 from pydantic import BaseModel
 
@@ -73,12 +73,19 @@ def _localize(value: Any, tz: tzinfo | None) -> Any:
     return value
 
 
-class _Service(Protocol):
+class Service:
+    """Base of the services: the context they share, and its storage at hand."""
+
+    def __init__(self, ctx: ServiceContext) -> None:
+        self._ctx = ctx
+        self._storage = ctx.storage
+
     @property
-    def ctx(self) -> ServiceContext: ...
+    def ctx(self) -> ServiceContext:
+        return self._ctx
 
 
-def localized[S: _Service, **P, R](
+def localized[S: Service, **P, R](
     method: Callable[Concatenate[S, P], R],
 ) -> Callable[Concatenate[S, P], R]:
     """Return the method's result with its times in the user's timezone."""

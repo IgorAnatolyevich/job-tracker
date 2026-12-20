@@ -12,6 +12,8 @@ from pydantic import BaseModel, Field
 from ..domain import interviews
 from ..domain.errors import InvalidInputError, NotAllowedError
 from ..domain.models import (
+    MAX_INTERVIEW_FIELD_LENGTH,
+    MAX_INTERVIEW_MINUTES,
     MAX_NOTE_LENGTH,
     Application,
     Interview,
@@ -20,14 +22,9 @@ from ..domain.models import (
 )
 from ..domain.statuses import TERMINAL_STATUSES, Status
 from .applications import ApplicationService
-from .context import ServiceContext, localized
+from .context import Service, ServiceContext, localized
 from .inputs import clean_text
-from .limits import (
-    DEFAULT_UPCOMING_DAYS,
-    MAX_INTERVIEW_FIELD_LENGTH,
-    MAX_INTERVIEW_MINUTES,
-    MAX_UPCOMING_DAYS,
-)
+from .limits import DEFAULT_UPCOMING_DAYS, MAX_UPCOMING_DAYS
 
 
 class InterviewWithApplication(BaseModel):
@@ -66,15 +63,12 @@ def _cleaned_texts(**values: str | None) -> dict[str, str | None]:
     }
 
 
-class InterviewService:
-    def __init__(self, ctx: ServiceContext, applications: ApplicationService) -> None:
-        self._ctx = ctx
-        self._storage = ctx.storage
-        self._applications = applications
+class InterviewService(Service):
+    """Meetings: scheduling, recording how they went, what is coming up."""
 
-    @property
-    def ctx(self) -> ServiceContext:
-        return self._ctx
+    def __init__(self, ctx: ServiceContext, applications: ApplicationService) -> None:
+        super().__init__(ctx)
+        self._applications = applications
 
     @localized
     def schedule(
@@ -111,6 +105,7 @@ class InterviewService:
                 now=self._ctx.now(),
                 **texts,
             )
+            # the follow-up counts days from the meeting's local date
             app = self._move_on_after(app, self._ctx.localize(interview))
             return ScheduledInterview(interview=interview, application=app)
 
@@ -189,7 +184,7 @@ class InterviewService:
         upcoming: dict[int, Interview] = {}
         for iv in scheduled:  # earliest first
             if not interviews.has_ended(iv, now):
-                upcoming.setdefault(iv.application_id, self._ctx.localize(iv))
+                upcoming.setdefault(iv.application_id, iv)
         return upcoming
 
     @localized
@@ -203,7 +198,7 @@ class InterviewService:
         apps = {app.id: app for app in self._storage.applications.search(limit=None)}
         return [
             InterviewWithApplication(
-                interview=self._ctx.localize(iv),
+                interview=iv,
                 company=apps[iv.application_id].company,
                 role=apps[iv.application_id].role,
                 status=apps[iv.application_id].status,

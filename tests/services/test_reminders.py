@@ -10,20 +10,11 @@ from job_tracker.domain import reminders
 from job_tracker.domain.errors import (
     InvalidInputError,
 )
-from job_tracker.domain.models import NewApplication
 from job_tracker.domain.statuses import Status
 from job_tracker.services import Tracker
 from job_tracker.storage import Storage
 
-from ..conftest import UTC_PLUS_2, FakeClock
-
-
-def add(tracker: Tracker, company: str = "Acme", **fields: object):
-    return tracker.applications.add(NewApplication(company=company, role="Dev", **fields))
-
-
-def applied(tracker: Tracker, company: str):
-    return add(tracker, company, applied_on=date(2026, 12, 10))
+from ..builders import UTC_PLUS_2, FakeClock, add, applied
 
 
 def _quiet_names(tracker: Tracker) -> list[str]:

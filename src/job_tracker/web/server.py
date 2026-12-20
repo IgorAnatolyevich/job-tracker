@@ -171,7 +171,7 @@ class DashboardServer(ThreadingHTTPServer):
             super().__init__((LOOPBACK, 0), _Handler)  # taken: any free port
         self.port = self.server_address[1]
         self.guard = Guard(self.port, read_only=read_only)
-        self.api = Api(tracker, demo=demo, read_only=read_only, token=self.guard.token)
+        self.api = Api(tracker, demo=demo, token=self.guard.token)
 
     @property
     def url(self) -> str:

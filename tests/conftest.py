@@ -1,30 +1,18 @@
+"""Fixtures every test can ask for: a clock, an in-memory storage, a tracker over both."""
+
 from collections.abc import Iterator
-from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from job_tracker.services import Tracker
 from job_tracker.storage import Storage
 
-UTC_PLUS_2 = timezone(timedelta(hours=2))
-
-
-class FakeClock:
-    """A controllable clock so tests never depend on the real time."""
-
-    def __init__(self, start: datetime) -> None:
-        self.now = start
-
-    def __call__(self) -> datetime:
-        return self.now
-
-    def advance(self, **delta: float) -> None:
-        self.now += timedelta(**delta)
+from .builders import FakeClock
 
 
 @pytest.fixture
 def clock() -> FakeClock:
-    return FakeClock(datetime(2026, 12, 18, 12, 0, tzinfo=UTC_PLUS_2))
+    return FakeClock()
 
 
 @pytest.fixture

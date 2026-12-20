@@ -3,24 +3,14 @@
 import os
 import sqlite3
 import stat
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 
 import pytest
 
-from job_tracker.domain.applications import draft_application
-from job_tracker.domain.models import ApplicationDraft, NewApplication
 from job_tracker.storage import SCHEMA_VERSION, SchemaTooNewError, Storage, migrations
 
-from ..conftest import UTC_PLUS_2
-
-NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC_PLUS_2)
-
-
-def make(company: str = "Acme", role: str = "Senior Java Developer", **extra) -> ApplicationDraft:
-    """A ready-to-store draft, decided by the domain as the service would."""
-    new = NewApplication(company=company, role=role, **extra)
-    return draft_application(new, today=NOW.date(), follow_up_days=None)
+from ..builders import NOW, draft
 
 
 def _version_1_database(path: Path) -> None:
@@ -54,19 +44,19 @@ def _version_1_database(path: Path) -> None:
 
 def test_atomic_rolls_back_everything_on_error(storage: Storage) -> None:
     with pytest.raises(RuntimeError), storage.atomic():
-        storage.applications.add(make("A"), now=NOW)
-        storage.applications.add(make("B"), now=NOW)
+        storage.applications.add(draft("A"), now=NOW)
+        storage.applications.add(draft("B"), now=NOW)
         raise RuntimeError("boom")
     assert storage.applications.search() == []
 
 
 def test_nested_atomic_error_undoes_only_the_inner_block(storage: Storage) -> None:
     with storage.atomic():
-        storage.applications.add(make("Kept"), now=NOW)
+        storage.applications.add(draft("Kept"), now=NOW)
         with pytest.raises(RuntimeError), storage.atomic():
-            storage.applications.add(make("Undone"), now=NOW)
+            storage.applications.add(draft("Undone"), now=NOW)
             raise RuntimeError("boom")
-        storage.applications.add(make("Also kept"), now=NOW)
+        storage.applications.add(draft("Also kept"), now=NOW)
     assert sorted(a.company for a in storage.applications.search()) == ["Also kept", "Kept"]
 
 
@@ -74,16 +64,16 @@ def test_write_lock_is_shared_between_processes(tmp_path: Path) -> None:
     db = tmp_path / "tracker.db"
     with Storage(db) as first, Storage(db, busy_timeout=0.1) as second:
         with first.atomic():
-            first.applications.add(make("A"), now=NOW)
+            first.applications.add(draft("A"), now=NOW)
             with pytest.raises(sqlite3.OperationalError, match="locked"):
-                second.applications.add(make("B"), now=NOW)
+                second.applications.add(draft("B"), now=NOW)
         assert [a.company for a in second.applications.search()] == ["A"]
 
 
 def test_data_survives_reopening_and_schema_version_is_recorded(tmp_path: Path) -> None:
     db = tmp_path / "nested" / "tracker.db"  # parent directory does not exist yet
     with Storage(db) as store:
-        store.applications.add(make(), now=NOW)
+        store.applications.add(draft(), now=NOW)
     with Storage(db) as store:  # second open must not re-run migrations
         assert store.applications.get(1).company == "Acme"
     with sqlite3.connect(db) as raw:
@@ -98,7 +88,7 @@ def test_home_directory_in_the_path_is_expanded(
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.chdir(tmp_path)
     with Storage("~/data/tracker.db") as store:
-        store.applications.add(make(), now=NOW)
+        store.applications.add(draft(), now=NOW)
     assert (tmp_path / "data" / "tracker.db").exists()
     assert not (tmp_path / "~").exists()
 

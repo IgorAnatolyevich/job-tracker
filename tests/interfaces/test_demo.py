@@ -9,7 +9,7 @@ from job_tracker.domain.statuses import Status
 from job_tracker.services import Tracker
 from job_tracker.storage import Storage
 
-from ..conftest import UTC_PLUS_2, FakeClock
+from ..builders import UTC_PLUS_2, FakeClock
 
 
 @pytest.fixture

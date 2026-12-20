@@ -1,7 +1,7 @@
 """Importing a search under way: many applications at once, and reply dates."""
 
 import sqlite3
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 
 import pytest
 
@@ -9,24 +9,11 @@ from job_tracker.domain.errors import (
     InvalidInputError,
     NotAllowedError,
 )
-from job_tracker.domain.models import NewApplication
 from job_tracker.domain.statuses import Status
 from job_tracker.services import Tracker
 from job_tracker.storage import Storage
 
-from ..conftest import UTC_PLUS_2, FakeClock
-
-
-def add(tracker: Tracker, company: str = "Acme", role: str = "Java Dev", **extra):
-    return tracker.applications.add(NewApplication(company=company, role=role, **extra))
-
-
-def applied(tracker: Tracker, company: str, role: str = "Java Dev"):
-    return add(tracker, company, role, applied_on=date(2026, 12, 10))
-
-
-def imported(tracker: Tracker, status: Status, company: str = "Acme"):
-    return add(tracker, company, applied_on=date(2026, 12, 10), status=status)
+from ..builders import UTC_PLUS_2, FakeClock, add, applied, imported
 
 
 def test_bulk_import_skips_bad_items_and_duplicates_inside_the_batch(

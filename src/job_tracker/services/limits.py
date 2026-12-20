@@ -1,7 +1,8 @@
-"""Limits and defaults of the service API, defined once.
+"""Limits and defaults of the service API (paging and windows), defined once.
 
 The services enforce them; the interfaces use the same names for their defaults and quote
-them in their descriptions, so a changed limit cannot leave a stale number behind.
+them in their descriptions, so a changed limit cannot leave a stale number behind. Limits
+of the data itself (text lengths, meeting length) are in ``domain.models``.
 """
 
 # list_applications / search
@@ -12,6 +13,3 @@ MAX_IMPORT_ITEMS = 500
 # upcoming interviews
 DEFAULT_UPCOMING_DAYS = 7
 MAX_UPCOMING_DAYS = 366
-# interviews
-MAX_INTERVIEW_MINUTES = 24 * 60
-MAX_INTERVIEW_FIELD_LENGTH = 500

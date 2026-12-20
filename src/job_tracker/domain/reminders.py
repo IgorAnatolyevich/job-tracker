@@ -87,6 +87,18 @@ def follow_up_after_change(
     return today + timedelta(days=days), True
 
 
+def _last_changes(history: Iterable[StatusChange]) -> dict[int, datetime]:
+    """When each application last changed status, leaving out the entry made on adding it."""
+    last: dict[int, datetime] = {}
+    for change in history:
+        if change.from_status is None:
+            continue
+        seen = last.get(change.application_id)
+        if seen is None or change.changed_at > seen:
+            last[change.application_id] = change.changed_at
+    return last
+
+
 def quiet_applications(
     applications: Iterable[Application],
     history: Iterable[StatusChange],
@@ -101,13 +113,7 @@ def quiet_applications(
     since the application date, not since the import.
     """
     tz = now.tzinfo
-    last_change: dict[int, datetime] = {}
-    for change in history:
-        if change.from_status is None:
-            continue
-        seen = last_change.get(change.application_id)
-        if seen is None or change.changed_at > seen:
-            last_change[change.application_id] = change.changed_at
+    last_change = _last_changes(history)
     found = []
     for app in applications:
         changed = last_change.get(app.id)

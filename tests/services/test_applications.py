@@ -19,15 +19,7 @@ from job_tracker.domain.statuses import Status
 from job_tracker.services import Tracker
 from job_tracker.storage import Storage
 
-from ..conftest import FakeClock
-
-
-def add(tracker: Tracker, company: str = "Acme", role: str = "Java Dev", **extra):
-    return tracker.applications.add(NewApplication(company=company, role=role, **extra))
-
-
-def applied(tracker: Tracker, company: str, role: str = "Java Dev"):
-    return add(tracker, company, role, applied_on=date(2026, 12, 10))
+from ..builders import FakeClock, add, applied
 
 
 def test_duplicate_company_and_role_is_refused_regardless_of_case(tracker: Tracker) -> None:

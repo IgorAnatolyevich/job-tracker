@@ -8,6 +8,7 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
+from enum import Enum
 
 from ..domain.errors import NotFoundError
 from .database import Database
@@ -18,6 +19,17 @@ def ts(moment: datetime) -> str:
     if moment.tzinfo is None:
         raise ValueError("timestamps must be timezone-aware")
     return moment.astimezone(UTC).replace(microsecond=0).isoformat()
+
+
+def stored(value: object) -> object:
+    """A value as a column holds it: moments as UTC text, dates as ISO text, enums by value."""
+    if isinstance(value, datetime):
+        return ts(value)
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, Enum):
+        return value.value
+    return value
 
 
 def to_date(value: str | None) -> date | None:

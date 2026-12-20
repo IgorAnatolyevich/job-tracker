@@ -1,20 +1,11 @@
 """What all services share: every time leaves them in the user's timezone."""
 
-from datetime import date, datetime
+from datetime import datetime
 
-from job_tracker.domain.models import NewApplication
 from job_tracker.domain.statuses import Status
 from job_tracker.services import Tracker
 
-from ..conftest import UTC_PLUS_2
-
-
-def add(tracker: Tracker, company: str = "Acme", role: str = "Java Dev", **extra):
-    return tracker.applications.add(NewApplication(company=company, role=role, **extra))
-
-
-def applied(tracker: Tracker, company: str, role: str = "Java Dev"):
-    return add(tracker, company, role, applied_on=date(2026, 12, 10))
+from ..builders import UTC_PLUS_2, applied
 
 
 def test_every_public_service_method_returns_local_times(tracker: Tracker) -> None:

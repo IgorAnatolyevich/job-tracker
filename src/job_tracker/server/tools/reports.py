@@ -11,6 +11,8 @@ from .base import ToolSet, dump
 
 
 class ReportTools(ToolSet):
+    """Tools for analytics and the CSV export."""
+
     def __init__(self, reports: ReportService, *, export_dir: Path) -> None:
         self._reports = reports
         self._export_dir = export_dir

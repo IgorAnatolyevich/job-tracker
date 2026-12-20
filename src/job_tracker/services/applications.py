@@ -34,7 +34,7 @@ from ..domain.statuses import (
     allowed_moves,
     check_transition,
 )
-from .context import ServiceContext, localized
+from .context import Service, localized
 from .inputs import clean_note
 from .limits import DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT
 
@@ -52,14 +52,8 @@ class ApplicationDetails(BaseModel):
     moves: list[Status] = Field(description="Statuses it may move to now")
 
 
-class ApplicationService:
-    def __init__(self, ctx: ServiceContext) -> None:
-        self._ctx = ctx
-        self._storage = ctx.storage
-
-    @property
-    def ctx(self) -> ServiceContext:
-        return self._ctx
+class ApplicationService(Service):
+    """Applications one at a time: adding, the status lifecycle, notes, follow-up dates."""
 
     # -- commands ------------------------------------------------------------------------
 
@@ -197,9 +191,7 @@ class ApplicationService:
             moves=allowed_moves(app.status),
             notes=self._storage.notes.of(app_id),
             history=self._storage.history.of(app_id),
-            interviews=[
-                self._ctx.localize(iv) for iv in self._storage.interviews.find(app_id=app_id)
-            ],
+            interviews=self._storage.interviews.find(app_id=app_id),
         )
 
     @localized

@@ -20,7 +20,7 @@ from ..domain.errors import (
 from ..domain.models import Application, ImportItem, StatusChange
 from ..domain.statuses import RESPONDED_STATUSES, Status
 from .applications import ApplicationService
-from .context import ServiceContext, localized
+from .context import Service, ServiceContext, localized
 from .inputs import format_validation_error
 from .limits import MAX_IMPORT_ITEMS
 
@@ -68,15 +68,12 @@ def _check_reply_date(
     return app.applied_on
 
 
-class ImportService:
-    def __init__(self, ctx: ServiceContext, applications: ApplicationService) -> None:
-        self._ctx = ctx
-        self._storage = ctx.storage
-        self._applications = applications
+class ImportService(Service):
+    """Many applications at once, and reply dates for those imported already answered."""
 
-    @property
-    def ctx(self) -> ServiceContext:
-        return self._ctx
+    def __init__(self, ctx: ServiceContext, applications: ApplicationService) -> None:
+        super().__init__(ctx)
+        self._applications = applications
 
     @localized
     def add_many(self, items: Sequence[Mapping[str, Any]]) -> ImportResult:

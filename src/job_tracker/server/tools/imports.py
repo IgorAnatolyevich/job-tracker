@@ -9,6 +9,8 @@ from .base import ToolSet, dump
 
 
 class ImportTools(ToolSet):
+    """Tools for importing a search under way."""
+
     def __init__(self, imports: ImportService) -> None:
         self._imports = imports
 

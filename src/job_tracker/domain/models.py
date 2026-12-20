@@ -30,11 +30,14 @@ class InterviewOutcome(StrEnum):
     CANCELLED = "cancelled"
 
 
+# Limits of the data itself.
+MAX_NAME_LENGTH = 200  # company and role
+MAX_URL_LENGTH = 2000
 MAX_TAGS = 20
 MAX_TAG_LENGTH = 40
-MAX_URL_LENGTH = 2000
-MAX_NOTE_LENGTH = 5000
-MAX_NAME_LENGTH = 200  # company and role
+MAX_NOTE_LENGTH = 5000  # notes, also an interview's notes
+MAX_INTERVIEW_FIELD_LENGTH = 500  # with whom, where
+MAX_INTERVIEW_MINUTES = 24 * 60
 
 
 def norm_key(text: str) -> str:

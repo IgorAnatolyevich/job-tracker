@@ -47,8 +47,7 @@ def _status(value: object) -> Status:
 class Api:
     tracker: Tracker
     demo: bool
-    read_only: bool
-    token: str | None
+    token: str | None  # None: the dashboard is read-only
 
     def get(self, path: str) -> Json:
         if path == "/api/dashboard":
@@ -69,7 +68,7 @@ class Api:
         tracker = self.tracker
         return {
             "demo": self.demo,
-            "read_only": self.read_only,
+            "read_only": self.token is None,
             "token": self.token,
             "summary": tracker.reminders.daily_summary().model_dump(mode="json"),
             "board": tracker.reminders.board().model_dump(mode="json"),

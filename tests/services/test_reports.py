@@ -14,19 +14,7 @@ from job_tracker.domain.models import InterviewKind, NewApplication
 from job_tracker.domain.statuses import Status
 from job_tracker.services import Tracker
 
-from ..conftest import UTC_PLUS_2, FakeClock
-
-
-def add(tracker: Tracker, company: str = "Acme", role: str = "Java Dev", **extra):
-    return tracker.applications.add(NewApplication(company=company, role=role, **extra))
-
-
-def applied(tracker: Tracker, company: str, role: str = "Java Dev"):
-    return add(tracker, company, role, applied_on=date(2026, 12, 10))
-
-
-def imported(tracker: Tracker, status: Status, company: str = "Acme"):
-    return add(tracker, company, applied_on=date(2026, 12, 10), status=status)
+from ..builders import UTC_PLUS_2, FakeClock, add, applied
 
 
 def on(clock: FakeClock, day: int, month: int = 12) -> None:

@@ -44,10 +44,13 @@ class Guard:
     """The checks for one running dashboard: its port, its token, whether it may write."""
 
     def __init__(self, port: int, *, read_only: bool) -> None:
-        self.read_only = read_only
         self.token = None if read_only else secrets.token_urlsafe(32)
         self._hosts = {f"{name}:{port}" for name in _LOCAL_NAMES}
         self._origins = {f"http://{host}" for host in self._hosts}
+
+    @property
+    def read_only(self) -> bool:
+        return self.token is None
 
     def host_allowed(self, host: str | None) -> bool:
         return host in self._hosts

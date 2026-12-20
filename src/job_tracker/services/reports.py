@@ -7,21 +7,15 @@ from pydantic import BaseModel, Field
 from ..domain import export
 from ..domain.analytics import Analytics, Period, build_analytics
 from ..domain.errors import InvalidInputError
-from .context import ServiceContext, localized
+from .context import Service, localized
 
 
 class CsvExport(BaseModel):
     files: dict[str, str] = Field(description="File name -> CSV text, named by today's date")
 
 
-class ReportService:
-    def __init__(self, ctx: ServiceContext) -> None:
-        self._ctx = ctx
-        self._storage = ctx.storage
-
-    @property
-    def ctx(self) -> ServiceContext:
-        return self._ctx
+class ReportService(Service):
+    """Read-only reports: analytics and CSV export."""
 
     @localized
     def analytics(
@@ -53,6 +47,7 @@ class ReportService:
     def export_csv(self) -> CsvExport:
         """Every application and interview as CSV text; saving it is the caller's job."""
         apps = sorted(self._storage.applications.search(limit=None), key=lambda a: a.id)
+        # the text itself carries the times, so they go in local time
         meetings = [self._ctx.localize(iv) for iv in self._storage.interviews.find()]
         day = self._ctx.today().isoformat()
         return CsvExport(

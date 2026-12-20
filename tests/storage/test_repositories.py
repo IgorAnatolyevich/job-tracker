@@ -4,26 +4,17 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
-from job_tracker.domain.applications import draft_application
 from job_tracker.domain.errors import NotFoundError
-from job_tracker.domain.models import ApplicationDraft, NewApplication, PostingStatus
+from job_tracker.domain.models import PostingStatus
 from job_tracker.domain.statuses import Status
 from job_tracker.storage import Storage
 
-from ..conftest import UTC_PLUS_2
-
-NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC_PLUS_2)
-
-
-def make(company: str = "Acme", role: str = "Senior Java Developer", **extra) -> ApplicationDraft:
-    """A ready-to-store draft, decided by the domain as the service would."""
-    new = NewApplication(company=company, role=role, **extra)
-    return draft_application(new, today=NOW.date(), follow_up_days=None)
+from ..builders import NOW, UTC_PLUS_2, draft
 
 
 def test_add_and_get_roundtrip(storage: Storage) -> None:
     created = storage.applications.add(
-        make(
+        draft(
             url="https://www.linkedin.com/jobs/view/1/?trackingId=x",
             applied_on=date(2026, 12, 10),
             follow_up_on=date(2026, 12, 20),
@@ -43,23 +34,23 @@ def test_add_and_get_roundtrip(storage: Storage) -> None:
 
 def test_timestamps_are_stored_in_utc_without_microseconds(storage: Storage) -> None:
     moment = datetime(2026, 12, 18, 12, 0, 30, 999999, tzinfo=UTC_PLUS_2)
-    created = storage.applications.add(make(), now=moment)
+    created = storage.applications.add(draft(), now=moment)
     assert created.created_at == datetime(2026, 12, 18, 10, 0, 30, tzinfo=UTC)
 
 
 def test_naive_datetimes_are_rejected(storage: Storage) -> None:
     with pytest.raises(ValueError, match="timezone-aware"):
-        storage.applications.add(make(), now=datetime(2026, 12, 18, 12, 0))
+        storage.applications.add(draft(), now=datetime(2026, 12, 18, 12, 0))
 
 
 def test_non_latin_text_roundtrips(storage: Storage) -> None:
-    created = storage.applications.add(make(company="Яндекс", tags=["Удаленка"]), now=NOW)
+    created = storage.applications.add(draft(company="Яндекс", tags=["Удаленка"]), now=NOW)
     assert storage.applications.get(created.id).company == "Яндекс"
     assert storage.applications.get(created.id).tags == ["удаленка"]
 
 
 def test_lookups_use_the_stored_keys(storage: Storage) -> None:
-    storage.applications.add(make(company="Ёлка", role="Разработчик", tags=["удалёнка"]), now=NOW)
+    storage.applications.add(draft(company="Ёлка", role="Разработчик", tags=["удалёнка"]), now=NOW)
     assert len(storage.applications.find_by_keys("елка", "разработчик")) == 1
     assert (
         storage.applications.find_by_keys("Ёлка", "Разработчик") == []
@@ -69,13 +60,13 @@ def test_lookups_use_the_stored_keys(storage: Storage) -> None:
 
 
 def test_adding_records_the_initial_status_in_history(storage: Storage) -> None:
-    created = storage.applications.add(make(applied_on=date(2026, 12, 10)), now=NOW)
+    created = storage.applications.add(draft(applied_on=date(2026, 12, 10)), now=NOW)
     history = storage.history.of(created.id)
     assert [(h.from_status, h.to_status) for h in history] == [(None, Status.APPLIED)]
 
 
 def test_set_status_updates_the_row_and_appends_history(storage: Storage) -> None:
-    created = storage.applications.add(make(applied_on=date(2026, 12, 10)), now=NOW)
+    created = storage.applications.add(draft(applied_on=date(2026, 12, 10)), now=NOW)
     later = NOW + timedelta(days=2)
     updated = storage.applications.set_status(created.id, Status.SCREENING, now=later)
     assert updated.status is Status.SCREENING
@@ -86,7 +77,7 @@ def test_set_status_updates_the_row_and_appends_history(storage: Storage) -> Non
 
 
 def test_set_status_can_fill_in_the_application_date(storage: Storage) -> None:
-    created = storage.applications.add(make(), now=NOW)
+    created = storage.applications.add(draft(), now=NOW)
     updated = storage.applications.set_status(
         created.id, Status.APPLIED, now=NOW, applied_on=date(2026, 12, 18)
     )
@@ -105,14 +96,14 @@ def test_missing_application_raises(storage: Storage) -> None:
 
 
 def test_notes_are_kept_in_order(storage: Storage) -> None:
-    created = storage.applications.add(make(), now=NOW)
+    created = storage.applications.add(draft(), now=NOW)
     storage.notes.add(created.id, "first", now=NOW)
     storage.notes.add(created.id, "second", now=NOW + timedelta(hours=1))
     assert [n.text for n in storage.notes.of(created.id)] == ["first", "second"]
 
 
 def test_set_posting_status_stamps_the_check_date(storage: Storage) -> None:
-    created = storage.applications.add(make(), now=NOW)
+    created = storage.applications.add(draft(), now=NOW)
     updated = storage.applications.set_posting_status(
         created.id, PostingStatus.CLOSED, checked_on=date(2026, 12, 18), now=NOW
     )
@@ -121,7 +112,7 @@ def test_set_posting_status_stamps_the_check_date(storage: Storage) -> None:
 
 
 def test_find_by_keys(storage: Storage) -> None:
-    storage.applications.add(make(company="Яндекс", role="Backend  Developer"), now=NOW)
+    storage.applications.add(draft(company="Яндекс", role="Backend  Developer"), now=NOW)
     assert len(storage.applications.find_by_keys("яндекс", "backend developer")) == 1
     assert storage.applications.find_by_keys("яндекс", "other role") == []
 
@@ -130,13 +121,13 @@ class TestSearch:
     @pytest.fixture(autouse=True)
     def _data(self, storage: Storage) -> None:
         storage.applications.add(
-            make("Acme", "Java Dev", applied_on=date(2026, 12, 10), tags=["remote"]), now=NOW
+            draft("Acme", "Java Dev", applied_on=date(2026, 12, 10), tags=["remote"]), now=NOW
         )
-        storage.applications.add(make("Яндекс", "Go Dev", applied_on=date(2026, 12, 12)), now=NOW)
+        storage.applications.add(draft("Яндекс", "Go Dev", applied_on=date(2026, 12, 12)), now=NOW)
         storage.applications.add(
-            make("100% Fintech", "Backend", applied_on=date(2026, 12, 14)), now=NOW
+            draft("100% Fintech", "Backend", applied_on=date(2026, 12, 14)), now=NOW
         )
-        storage.applications.add(make("Wishlist Co", "Dream job"), now=NOW)  # wishlist, no date
+        storage.applications.add(draft("Wishlist Co", "Dream job"), now=NOW)  # wishlist, no date
         storage.applications.set_status(1, Status.REJECTED, now=NOW)
 
     def test_without_filters_newest_application_first(self, storage: Storage) -> None:
@@ -187,18 +178,27 @@ class TestSearch:
 
 
 def test_find_by_url(storage: Storage) -> None:
-    created = storage.applications.add(make(url="https://linkedin.com/jobs/view/7?trk=x"), now=NOW)
+    created = storage.applications.add(draft(url="https://linkedin.com/jobs/view/7?trk=x"), now=NOW)
     assert storage.applications.find_by_url("https://linkedin.com/jobs/view/7") == [created]
     assert storage.applications.find_by_url("https://linkedin.com/jobs/view/8") == []
 
 
 def test_search_without_limit_returns_everything(storage: Storage) -> None:
     for i in range(120):
-        storage.applications.add(make(f"C{i}"), now=NOW)
+        storage.applications.add(draft(f"C{i}"), now=NOW)
     assert len(storage.applications.search(limit=None)) == 120
 
 
 def test_undoing_the_creation_entry_is_refused(storage: Storage) -> None:
-    storage.applications.add(make("A", "B", applied_on=date(2026, 12, 1)), now=NOW)
+    storage.applications.add(draft("A", "B", applied_on=date(2026, 12, 1)), now=NOW)
     with pytest.raises(ValueError, match="creation entry"):
         storage.applications.undo_last_change(1, clear_applied_on=False, now=NOW)
+
+
+def test_count_by_status(storage: Storage) -> None:
+    storage.applications.add(draft("A", applied_on=NOW.date()), now=NOW)
+    storage.applications.add(draft("B", applied_on=NOW.date()), now=NOW)
+    storage.applications.add(draft("C"), now=NOW)
+    assert storage.applications.count(Status.APPLIED) == 2
+    assert storage.applications.count(Status.WISHLIST) == 1
+    assert storage.applications.count(Status.OFFER) == 0

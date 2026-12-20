@@ -11,18 +11,7 @@ from job_tracker.domain.models import InterviewKind, InterviewOutcome, NewApplic
 from job_tracker.domain.statuses import Status
 from job_tracker.services import Tracker
 
-from ..conftest import UTC_PLUS_2, FakeClock
-
-
-def applied(tracker: Tracker, company: str = "Acme", **extra: object):
-    return tracker.applications.add(
-        NewApplication(company=company, role="Dev", applied_on=date(2026, 12, 10), **extra)
-    )
-
-
-def at(day: int, hour: int = 15, minute: int = 0) -> datetime:
-    """A moment in December 2026, local time."""
-    return datetime(2026, 12, day, hour, minute, tzinfo=UTC_PLUS_2)
+from ..builders import FakeClock, applied, at
 
 
 def test_scheduling_stores_the_meeting_and_shows_it_with_the_application(

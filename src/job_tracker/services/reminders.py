@@ -25,7 +25,7 @@ from ..domain.statuses import (
     allowed_moves,
 )
 from .applications import ApplicationService
-from .context import ServiceContext, localized
+from .context import Service, ServiceContext, localized
 from .interviews import InterviewService, InterviewWithApplication
 
 
@@ -91,21 +91,18 @@ def _check_quiet_days(quiet_days: int) -> None:
         raise InvalidInputError("quiet_days must be at least 1")
 
 
-class ReminderService:
+class ReminderService(Service):
+    """What needs attention: follow-ups, silence, ghosting, the day and the board."""
+
     def __init__(
         self,
         ctx: ServiceContext,
         applications: ApplicationService,
         interviews: InterviewService,
     ) -> None:
-        self._ctx = ctx
-        self._storage = ctx.storage
+        super().__init__(ctx)
         self._applications = applications
         self._interviews = interviews
-
-    @property
-    def ctx(self) -> ServiceContext:
-        return self._ctx
 
     @localized
     def follow_ups_due(self, within_days: int = 0) -> list[Application]:
@@ -157,9 +154,7 @@ class ReminderService:
             follow_ups_due=self.follow_ups_due(),
             active=self._quiet(ACTIVE_STATUSES),
             going_quiet=self.ghost_candidates(quiet_days),
-            waiting_for_reply=len(
-                self._storage.applications.search(statuses=[Status.APPLIED], limit=None)
-            ),
+            waiting_for_reply=self._storage.applications.count(Status.APPLIED),
             quiet_days=quiet_days,
         )
 

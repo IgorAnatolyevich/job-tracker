@@ -8,6 +8,8 @@ from .base import ToolSet, dump
 
 
 class ReminderTools(ToolSet):
+    """Tools for what needs attention: follow-ups, the day, ghosting."""
+
     def __init__(self, reminders: ReminderService) -> None:
         self._reminders = reminders
 

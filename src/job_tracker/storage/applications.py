@@ -10,7 +10,7 @@ from ..domain.models import Application, ApplicationDraft, PostingStatus
 from ..domain.statuses import Status
 from .database import Database
 from .history import HistoryRepository
-from .sql import Table, Where, iso, like_escape, new_id, to_date, ts
+from .sql import Table, Where, iso, like_escape, new_id, stored, to_date, ts
 
 _NEWEST_FIRST = "ORDER BY COALESCE(applied_on, substr(created_at, 1, 10)) DESC, id DESC"
 
@@ -79,7 +79,7 @@ class ApplicationRepository(Table):
             self._update(
                 app_id,
                 "status = ?, applied_on = COALESCE(?, applied_on)",
-                (status, iso(applied_on)),
+                (status, applied_on),
                 now,
             )
             self._history.record(app_id, current.status, status, at=now)
@@ -106,7 +106,7 @@ class ApplicationRepository(Table):
         return self._update(
             app_id,
             "follow_up_on = ?, follow_up_auto = ?",
-            (iso(on), int(auto and on is not None)),
+            (on, int(auto and on is not None)),
             now,
         )
 
@@ -114,13 +114,13 @@ class ApplicationRepository(Table):
         self, app_id: int, posting_status: PostingStatus, *, checked_on: date, now: datetime
     ) -> Application:
         return self._update(
-            app_id, "posting_status = ?, last_checked = ?", (posting_status, iso(checked_on)), now
+            app_id, "posting_status = ?, last_checked = ?", (posting_status, checked_on), now
         )
 
     def _update(
         self, app_id: int, assignment: str, params: tuple[object, ...], now: datetime
     ) -> Application:
-        values = tuple(p.value if isinstance(p, (Status, PostingStatus)) else p for p in params)
+        values = [stored(p) for p in params]
         with self._atomic():
             cursor = self._conn.execute(
                 f"UPDATE applications SET {assignment}, updated_at = ? WHERE id = ?",  # noqa: S608
@@ -176,6 +176,11 @@ class ApplicationRepository(Table):
         return self._select(
             f"{where} {_NEWEST_FIRST} LIMIT ?", (*where.params, -1 if limit is None else limit)
         )
+
+    def count(self, status: Status) -> int:
+        """How many applications are in this status."""
+        rows = self._rows("SELECT COUNT(*) FROM applications WHERE status = ?", (status.value,))
+        return int(rows[0][0])
 
     def follow_ups_until(self, day: date, *, statuses: Sequence[Status]) -> list[Application]:
         """Applications in these statuses with a follow-up date on or before ``day``, by date."""

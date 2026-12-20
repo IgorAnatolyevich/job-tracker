@@ -6,7 +6,7 @@ from datetime import datetime
 
 from ..domain.errors import NotFoundError
 from ..domain.models import Interview, InterviewKind, InterviewOutcome
-from .sql import Table, Where, new_id, ts
+from .sql import Table, Where, new_id, stored, ts
 
 # Columns ``update`` may change; values are always passed as parameters.
 _CHANGEABLE = frozenset(
@@ -28,15 +28,6 @@ def _to_interview(row: sqlite3.Row) -> Interview:
         created_at=datetime.fromisoformat(row["created_at"]),
         updated_at=datetime.fromisoformat(row["updated_at"]),
     )
-
-
-def _stored(value: object) -> object:
-    """A field value as the column holds it."""
-    if isinstance(value, datetime):
-        return ts(value)
-    if isinstance(value, (InterviewKind, InterviewOutcome)):
-        return value.value
-    return value
 
 
 class InterviewRepository(Table):
@@ -80,7 +71,7 @@ class InterviewRepository(Table):
         if unknown:
             raise ValueError(f"not interview fields: {sorted(unknown)}")
         assignments = ", ".join(f"{name} = ?" for name in changes)
-        values = [_stored(value) for value in changes.values()]
+        values = [stored(value) for value in changes.values()]
         with self._atomic():
             cursor = self._conn.execute(
                 f"UPDATE interviews SET {assignments}, updated_at = ? WHERE id = ?",  # noqa: S608

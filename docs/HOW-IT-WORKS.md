@@ -115,9 +115,9 @@ job_tracker/
     interviews.py      Scheduling, recording outcomes, what is coming up.
     reminders.py       Follow-ups due, going quiet, mark_ghosted, the daily summary, the board.
     reports.py         Analytics and CSV export (text only; the interface saves the files).
-    limits.py          Limits and defaults of the API, shared with the interfaces.
+    limits.py          Paging limits and defaults of the API, shared with the interfaces.
     tracker.py         The services wired together.
-    context.py         What they share: storage, clock, settings, local time.
+    context.py         What they share: the Service base, storage, clock, settings, local time.
     inputs.py          Checking and describing input.
   storage/           Persistence, no business rules: stores and finds what it is given.
     store.py           Storage: the database and its repositories, one per table.
@@ -131,7 +131,7 @@ job_tracker/
   domain/            The rules, as plain data in, data out. No SQLite, files or MCP.
     statuses.py        Statuses, the groups the rules use, the order of the process,
                        the transition table.
-    models.py          Pydantic models and input validation.
+    models.py          Pydantic models, input validation and the limits of the data.
     applications.py    A new application with every default decided.
     reminders.py       Follow-up planning, quiet applications, how urgent the silence is.
     interviews.py      What an interview means for the status and the follow-up.
@@ -141,7 +141,8 @@ job_tracker/
 ```
 
 The tests follow the same layers: `tests/domain`, `tests/storage`, `tests/services` and
-`tests/interfaces`, with `tests/test_architecture.py` over all of them.
+`tests/interfaces`, with `tests/test_architecture.py` over all of them; test data and the
+fake clock come from `tests/builders.py`.
 
 The services depend on each other in one direction: `reminders` → `interviews` →
 `applications` ← `imports`, and `reports` on none. `applications` owns an application's

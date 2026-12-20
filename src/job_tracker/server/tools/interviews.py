@@ -10,6 +10,8 @@ from .base import ToolSet, dump
 
 
 class InterviewTools(ToolSet):
+    """Tools for meetings: schedule, update, what is coming up."""
+
     def __init__(self, interviews: InterviewService) -> None:
         self._interviews = interviews
 

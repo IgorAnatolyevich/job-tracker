@@ -15,7 +15,7 @@ from job_tracker.services import Tracker
 from job_tracker.storage import Storage
 from job_tracker.web import DashboardServer
 
-from ..conftest import FakeClock
+from ..builders import FakeClock
 
 STATIC = Path(__file__).resolve().parents[2] / "src" / "job_tracker" / "web" / "static"
 MODULES = sorted((STATIC / "js").glob("*.js"))

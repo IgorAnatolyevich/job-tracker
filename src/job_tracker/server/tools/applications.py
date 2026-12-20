@@ -11,6 +11,8 @@ from .base import ToolSet, dump
 
 
 class ApplicationTools(ToolSet):
+    """Tools for applications one at a time: add, move, undo, notes, dates, search."""
+
     def __init__(self, applications: ApplicationService) -> None:
         self._applications = applications
 

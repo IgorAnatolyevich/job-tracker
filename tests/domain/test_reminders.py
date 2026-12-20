@@ -8,7 +8,7 @@ from job_tracker.domain import reminders
 from job_tracker.domain.models import Application, PostingStatus, StatusChange
 from job_tracker.domain.statuses import Status
 
-from ..conftest import UTC_PLUS_2
+from ..builders import UTC_PLUS_2
 
 
 def _app(status: Status, follow_up_on: date | None = None, *, auto: bool = False) -> Application:

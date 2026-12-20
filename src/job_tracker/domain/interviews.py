@@ -5,17 +5,11 @@ from collections.abc import Iterable
 from datetime import date, datetime, timedelta
 
 from .models import Application, Interview, InterviewKind, InterviewOutcome
-from .statuses import TRANSITIONS, Status
+from .statuses import PROCESS, TRANSITIONS, Status
 
 # How far along the process each status is; ghosted sits where it left off at the earliest.
-_STAGE = {
-    Status.WISHLIST: 0,
-    Status.APPLIED: 1,
-    Status.GHOSTED: 1,
-    Status.SCREENING: 2,
-    Status.INTERVIEW: 3,
-    Status.OFFER: 4,
-}
+_STAGE = {status: step for step, status in enumerate(PROCESS)}
+_STAGE[Status.GHOSTED] = _STAGE[Status.APPLIED]
 
 # The status a meeting of this kind proves the application has reached.
 _KIND_STAGE = {
