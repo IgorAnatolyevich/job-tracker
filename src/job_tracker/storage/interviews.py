@@ -31,6 +31,8 @@ def _to_interview(row: sqlite3.Row) -> Interview:
 
 
 class InterviewRepository(Table):
+    """The interviews table."""
+
     def add(
         self,
         app_id: int,
@@ -54,10 +56,10 @@ class InterviewRepository(Table):
                     app_id,
                     ts(scheduled_at),
                     duration_minutes,
-                    kind.value,
+                    stored(kind),
                     with_whom,
                     location,
-                    InterviewOutcome.SCHEDULED.value,
+                    stored(InterviewOutcome.SCHEDULED),
                     notes,
                     stamp,
                     stamp,

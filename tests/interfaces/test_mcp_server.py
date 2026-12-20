@@ -276,3 +276,4 @@ def test_tool_descriptions_quote_the_real_limits(server: MCPServer) -> None:
     assert f"at most {MAX_IMPORT_ITEMS}" in tools["add_applications"]
     assert f"(1-{MAX_SEARCH_LIMIT})" in tools["list_applications"]
     assert not [name for name, text in tools.items() if "{" in text]  # no placeholder left
+    assert not [name for name, text in tools.items() if "self." in text]  # no code in the text

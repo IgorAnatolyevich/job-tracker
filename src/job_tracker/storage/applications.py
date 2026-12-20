@@ -10,7 +10,7 @@ from ..domain.models import Application, ApplicationDraft, PostingStatus
 from ..domain.statuses import Status
 from .database import Database
 from .history import HistoryRepository
-from .sql import Table, Where, iso, like_escape, new_id, stored, to_date, ts
+from .sql import Table, Where, like_escape, new_id, stored, to_date, ts
 
 _NEWEST_FIRST = "ORDER BY COALESCE(applied_on, substr(created_at, 1, 10)) DESC, id DESC"
 
@@ -35,6 +35,8 @@ def _to_application(row: sqlite3.Row) -> Application:
 
 
 class ApplicationRepository(Table):
+    """The applications table; every status change also goes into the history."""
+
     def __init__(self, db: Database, history: HistoryRepository) -> None:
         super().__init__(db)
         self._history = history
@@ -58,9 +60,9 @@ class ApplicationRepository(Table):
                     new.role_key,
                     new.url,
                     new.source,
-                    iso(new.applied_on),
-                    new.status.value,
-                    iso(new.follow_up_on),
+                    stored(new.applied_on),
+                    stored(new.status),
+                    stored(new.follow_up_on),
                     int(new.follow_up_auto and new.follow_up_on is not None),
                     json.dumps(new.tags, ensure_ascii=False),
                     stamp,

@@ -107,6 +107,8 @@ def _period_key(app: Application, period: Period) -> str:
 
 
 class _Calculator:
+    """The counts and durations, over the history of the counted applications."""
+
     def __init__(
         self, apps: Sequence[Application], history: Sequence[StatusChange], tz: tzinfo | None
     ) -> None:

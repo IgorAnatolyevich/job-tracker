@@ -12,11 +12,7 @@ from pydantic import BaseModel, Field
 
 from ..domain import reminders
 from ..domain.applications import draft_application
-from ..domain.errors import (
-    DuplicateApplicationError,
-    InvalidInputError,
-    NotAllowedError,
-)
+from ..domain.errors import DuplicateApplicationError, InvalidInputError, NotAllowedError
 from ..domain.models import (
     Application,
     ApplicationDraft,
@@ -35,7 +31,7 @@ from ..domain.statuses import (
     check_transition,
 )
 from .context import Service, localized
-from .inputs import clean_note
+from .inputs import clean_note, required_note
 from .limits import DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT
 
 
@@ -50,6 +46,23 @@ class ApplicationDetails(BaseModel):
     history: list[StatusChange]
     interviews: list[Interview]
     moves: list[Status] = Field(description="Statuses it may move to now")
+
+
+def _check_undo(app_id: int, last: StatusChange, expected: tuple[Status, Status] | None) -> None:
+    """Refuse to undo the creation entry, or a change other than the one the caller saw."""
+    if last.from_status is None:
+        raise NotAllowedError(
+            f"application {app_id} has no status change to undo; its status is the one it was "
+            "added with"
+        )
+    if expected is not None and expected != (last.from_status, last.to_status):
+        want, got = (
+            f"{a.value} -> {b.value}" for a, b in (expected, (last.from_status, last.to_status))
+        )
+        raise NotAllowedError(
+            f"the latest change of application {app_id} is now {got}, not {want}; "
+            "nothing was undone"
+        )
 
 
 class ApplicationService(Service):
@@ -87,7 +100,7 @@ class ApplicationService(Service):
 
     @localized
     def change_status(self, app_id: int, status: Status, note: str | None = None) -> Application:
-        note_text = clean_note(note) if note and note.strip() else None
+        note_text = clean_note(note)
         with self._storage.atomic():
             current = self._storage.applications.get(app_id)
             check_transition(app_id, current.status, status)
@@ -117,20 +130,7 @@ class ApplicationService(Service):
         with self._storage.atomic():
             self._storage.applications.get(app_id)  # raises NotFoundError for unknown ids
             last = self._storage.history.of(app_id)[-1]
-            if last.from_status is None:
-                raise NotAllowedError(
-                    f"application {app_id} has no status change to undo; its status is the one "
-                    "it was added with"
-                )
-            if expected is not None and expected != (last.from_status, last.to_status):
-                want, got = (
-                    f"{a.value} -> {b.value}"
-                    for a, b in (expected, (last.from_status, last.to_status))
-                )
-                raise NotAllowedError(
-                    f"the latest change of application {app_id} is now {got}, not {want}; "
-                    "nothing was undone"
-                )
+            _check_undo(app_id, last, expected)
             now = self._ctx.now()
             # Leaving the wishlist is what set the application date (a wishlist entry has none).
             self._storage.applications.undo_last_change(
@@ -141,7 +141,7 @@ class ApplicationService(Service):
 
     @localized
     def add_note(self, app_id: int, text: str) -> Note:
-        return self._storage.notes.add(app_id, clean_note(text), now=self._ctx.now())
+        return self._storage.notes.add(app_id, required_note(text), now=self._ctx.now())
 
     @localized
     def set_follow_up(self, app_id: int, on: date | None) -> Application:

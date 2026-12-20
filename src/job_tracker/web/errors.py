@@ -4,11 +4,11 @@ from http import HTTPStatus
 
 from ..domain.errors import InvalidInputError, NotAllowedError, NotFoundError, TrackerError
 
-_STATUS_OF: list[tuple[type[TrackerError], HTTPStatus]] = [
+_STATUS_OF: tuple[tuple[type[TrackerError], HTTPStatus], ...] = (
     (NotFoundError, HTTPStatus.NOT_FOUND),
     (NotAllowedError, HTTPStatus.CONFLICT),
     (InvalidInputError, HTTPStatus.BAD_REQUEST),
-]
+)
 
 
 class HttpError(Exception):

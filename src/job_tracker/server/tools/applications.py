@@ -69,7 +69,7 @@ class ApplicationTools(ToolSet):
         return dump(self._applications.add_note(application_id, text))
 
     def get_application(self, application_id: int) -> dict[str, Any]:
-        """Return one application with its notes, status history and self._interviews."""
+        """Return one application with its notes, status history and interviews."""
         return dump(self._applications.details(application_id))
 
     def list_applications(

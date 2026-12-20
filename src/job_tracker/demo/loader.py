@@ -24,7 +24,6 @@ class _Clock:
 
     def __init__(self, now: datetime) -> None:
         self.now = now
-        self.tz = now.tzinfo
 
     def __call__(self) -> datetime:
         return self.now

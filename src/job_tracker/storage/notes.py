@@ -7,6 +7,8 @@ from .sql import Table, new_id, ts
 
 
 class NoteRepository(Table):
+    """The notes table."""
+
     def add(self, app_id: int, text: str, *, now: datetime) -> Note:
         stamp = ts(now)
         with self._atomic():

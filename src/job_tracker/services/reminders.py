@@ -161,13 +161,14 @@ class ReminderService(Service):
     @localized
     def board(self) -> Board:
         """Every application with its silence, the attention it needs and where it may go."""
-        quiet_after = self._ctx.follow_up_days or DEFAULT_FOLLOW_UP_DAYS
+        # A follow-up is due after follow_up_days of silence; it never waits past "stale".
+        quiet_after = min(self._ctx.follow_up_days or DEFAULT_FOLLOW_UP_DAYS, DEFAULT_QUIET_DAYS)
         upcoming = self._interviews.next_by_application()
         items = [self._board_item(q, upcoming, quiet_after) for q in self._quiet(frozenset(Status))]
         return Board(
             columns=list(PROCESS),
             closed=[s for s in Status if s in CLOSED_STATUSES],
-            quiet_after=min(quiet_after, DEFAULT_QUIET_DAYS),
+            quiet_after=quiet_after,
             stale_after=DEFAULT_QUIET_DAYS,
             items=items,
         )

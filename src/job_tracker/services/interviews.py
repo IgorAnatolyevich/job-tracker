@@ -140,16 +140,19 @@ class InterviewService(Service):
         """
         _check_duration(duration_minutes)
         starts = self._ctx.aware(scheduled_at) if scheduled_at is not None else None
-        fields: dict[str, object] = {
+        fields = {
             "scheduled_at": starts,
             "kind": kind,
             "duration_minutes": duration_minutes,
             "outcome": outcome,
         }
         texts = {"with_whom": with_whom, "location": location, "notes": notes}
+        changes: dict[str, object] = {
+            name: value for name, value in fields.items() if value is not None
+        }
         # A blank text is a change too: it clears the field.
-        changes = {name: value for name, value in fields.items() if value is not None} | dict(
-            _cleaned_texts(**{name: text for name, text in texts.items() if text is not None})
+        changes |= _cleaned_texts(
+            **{name: text for name, text in texts.items() if text is not None}
         )
         if not changes:
             raise InvalidInputError("nothing to change: give at least one field")

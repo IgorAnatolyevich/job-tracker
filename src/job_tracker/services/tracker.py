@@ -15,6 +15,8 @@ from .reports import ReportService
 
 @dataclass(frozen=True)
 class Tracker:
+    """Every service, sharing one context."""
+
     applications: ApplicationService
     imports: ImportService
     interviews: InterviewService

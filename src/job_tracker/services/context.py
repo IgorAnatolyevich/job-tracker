@@ -24,6 +24,8 @@ def local_now() -> datetime:
 
 @dataclass(frozen=True)
 class ServiceContext:
+    """The storage, the clock and the settings, with the time helpers every service needs."""
+
     storage: Storage
     clock: Clock = local_now
     # Days until an automatic follow-up; None turns automatic follow-ups off.

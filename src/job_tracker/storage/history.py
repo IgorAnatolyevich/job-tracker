@@ -6,7 +6,7 @@ from datetime import datetime
 from ..domain.errors import NotFoundError
 from ..domain.models import StatusChange
 from ..domain.statuses import Status
-from .sql import Table, ts
+from .sql import Table, stored, ts
 
 _INSERT = (
     "INSERT INTO status_history (application_id, changed_at, from_status, to_status)"
@@ -24,6 +24,8 @@ def _to_status_change(row: sqlite3.Row) -> StatusChange:
 
 
 class HistoryRepository(Table):
+    """The status_history table: written by the applications, read by the rules."""
+
     def record(
         self, app_id: int, from_status: Status | None, to_status: Status, *, at: datetime
     ) -> None:
@@ -31,7 +33,7 @@ class HistoryRepository(Table):
         with self._atomic():
             self._conn.execute(
                 _INSERT,
-                (app_id, ts(at), from_status.value if from_status else None, to_status.value),
+                (app_id, ts(at), stored(from_status), stored(to_status)),
             )
 
     def remove_latest(self, app_id: int) -> StatusChange:
@@ -66,10 +68,10 @@ class HistoryRepository(Table):
             first = rows[0]
             self._conn.execute(
                 "UPDATE status_history SET to_status = ?, changed_at = ? WHERE id = ?",
-                (first_status.value, ts(first_at), first["id"]),
+                (stored(first_status), ts(first_at), first["id"]),
             )
             self._conn.execute(
-                _INSERT, (app_id, ts(second_at), first_status.value, first["to_status"])
+                _INSERT, (app_id, ts(second_at), stored(first_status), first["to_status"])
             )
 
     def of(self, app_id: int) -> list[StatusChange]:

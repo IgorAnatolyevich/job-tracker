@@ -36,10 +36,6 @@ def to_date(value: str | None) -> date | None:
     return date.fromisoformat(value) if value else None
 
 
-def iso(value: date | None) -> str | None:
-    return value.isoformat() if value else None
-
-
 def like_escape(text: str) -> str:
     """Text to match literally inside a LIKE pattern with ESCAPE '\\'."""
     return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")

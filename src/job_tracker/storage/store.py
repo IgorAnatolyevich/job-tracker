@@ -18,6 +18,8 @@ from .notes import NoteRepository
 
 
 class Storage:
+    """One database and a repository per table, sharing its connection and transactions."""
+
     def __init__(
         self, path: str | Path = ":memory:", *, busy_timeout: float = DEFAULT_BUSY_TIMEOUT
     ) -> None:
