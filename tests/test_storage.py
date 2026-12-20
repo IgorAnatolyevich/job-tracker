@@ -354,3 +354,22 @@ def test_a_new_database_is_private(tmp_path: Path) -> None:
     Storage(db).close()
     assert stat.S_IMODE(db.parent.stat().st_mode) == 0o700
     assert stat.S_IMODE(db.stat().st_mode) == 0o600
+
+
+def test_the_frozen_url_cleaning_of_migration_4_matches_the_rules_it_shipped_with() -> None:
+    # Guards the copy, not the live rules: those may change, the migration may not.
+    from job_tracker.storage.migrations import _v4_clean_url
+
+    cases = {
+        "https://WWW.LinkedIn.com/jobs/view/123/?trackingId=x&refId=y": (
+            "https://linkedin.com/jobs/view/123"
+        ),
+        "https://boards.greenhouse.io/acme/jobs/1?gh_src=a&b=2&a=1#top": (
+            "https://boards.greenhouse.io/acme/jobs/1?a=1&b=2"
+        ),
+        "http://user:pw@[::1]:8080/x/?utm_source=z": "http://[::1]:8080/x",
+    }
+    for raw, cleaned in cases.items():
+        assert _v4_clean_url(raw) == cleaned
+    with pytest.raises(ValueError):
+        _v4_clean_url("ftp://example.com/file")

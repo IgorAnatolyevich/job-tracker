@@ -1,27 +1,13 @@
-"""Reports: response analytics, the board of all applications, CSV exports. Read only."""
+"""Reports: response analytics and CSV exports. Read only."""
 
 from datetime import date
 
 from pydantic import BaseModel, Field
 
-from ..domain import export, reminders
+from ..domain import export
 from ..domain.analytics import Analytics, Period, build_analytics
 from ..domain.errors import InvalidInputError
-from ..domain.models import Application, Interview, InterviewOutcome
-from .context import ServiceContext
-
-
-class BoardItem(BaseModel):
-    application: Application
-    last_activity: date = Field(
-        description="Last recorded status change, or the application date if none since"
-    )
-    quiet_days: int = Field(description="Days since last_activity")
-    next_interview: Interview | None = Field(description="The next scheduled interview, if any")
-
-
-class Board(BaseModel):
-    items: list[BoardItem] = Field(description="Every application, quietest first")
+from .context import ServiceContext, localized
 
 
 class CsvExport(BaseModel):
@@ -33,6 +19,11 @@ class ReportService:
         self._ctx = ctx
         self._storage = ctx.storage
 
+    @property
+    def ctx(self) -> ServiceContext:
+        return self._ctx
+
+    @localized
     def analytics(
         self,
         *,
@@ -58,31 +49,11 @@ class ReportService:
             interviews=self._storage.interviews(),
         )
 
-    def board(self) -> Board:
-        """Every application with how long it has been quiet and its next interview."""
-        now = self._ctx.now()
-        quiet = reminders.quiet_applications(
-            self._storage.search(limit=None), self._storage.all_history(), now=now
-        )
-        upcoming: dict[int, Interview] = {}
-        for interview in self._storage.interviews(start=now, outcomes=[InterviewOutcome.SCHEDULED]):
-            upcoming.setdefault(interview.application_id, self._ctx.local(interview))
-        return Board(
-            items=[
-                BoardItem(
-                    application=q.application,
-                    last_activity=q.last_activity,
-                    quiet_days=q.quiet_days,
-                    next_interview=upcoming.get(q.application.id),
-                )
-                for q in quiet
-            ]
-        )
-
+    @localized
     def export_csv(self) -> CsvExport:
         """Every application and interview as CSV text; saving it is the caller's job."""
         apps = sorted(self._storage.search(limit=None), key=lambda a: a.id)
-        meetings = [self._ctx.local(iv) for iv in self._storage.interviews()]
+        meetings = [self._ctx.localize(iv) for iv in self._storage.interviews()]
         day = self._ctx.today().isoformat()
         return CsvExport(
             files={

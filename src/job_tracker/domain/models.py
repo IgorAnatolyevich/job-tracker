@@ -34,6 +34,7 @@ MAX_TAGS = 20
 MAX_TAG_LENGTH = 40
 MAX_URL_LENGTH = 2000
 MAX_NOTE_LENGTH = 5000
+MAX_NAME_LENGTH = 200  # company and role
 
 
 def norm_key(text: str) -> str:
@@ -63,8 +64,8 @@ class NewApplication(BaseModel):
 
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
-    company: str = Field(min_length=1, max_length=200)
-    role: str = Field(min_length=1, max_length=200)
+    company: str = Field(min_length=1, max_length=MAX_NAME_LENGTH)
+    role: str = Field(min_length=1, max_length=MAX_NAME_LENGTH)
     url: str | None = Field(default=None, max_length=MAX_URL_LENGTH)
     applied_on: date | None = None
     status: Status | None = None

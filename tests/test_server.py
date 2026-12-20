@@ -117,7 +117,7 @@ def test_set_reply_date_accepts_an_email_timestamp(server: MCPServer) -> None:
         server, "set_reply_date", application_id=app["id"], replied_at="2026-12-14T06:00:08Z"
     )
     assert [h["to_status"] for h in result["history"]] == ["applied", "rejected"]
-    assert result["history"][1]["changed_at"] == "2026-12-14T06:00:08Z"
+    assert result["history"][1]["changed_at"] == "2026-12-14T08:00:08+02:00"
     stats = call(server, "response_analytics")
     assert stats["first_response_days"]["max_days"] == 1
 
@@ -295,3 +295,12 @@ def test_export_through_the_tool(server: MCPServer, tmp_path: Path) -> None:
         "interviews-2026-12-18.csv",
     ]
     assert all(Path(f).parent == tmp_path / "exports" for f in files)
+
+
+def test_tool_descriptions_quote_the_real_limits(server: MCPServer) -> None:
+    from job_tracker.services.limits import MAX_IMPORT_ITEMS, MAX_SEARCH_LIMIT
+
+    tools = {tool.name: tool.description or "" for tool in asyncio.run(server.list_tools())}
+    assert f"at most {MAX_IMPORT_ITEMS}" in tools["add_applications"]
+    assert f"(1-{MAX_SEARCH_LIMIT})" in tools["list_applications"]
+    assert not [name for name, text in tools.items() if "{" in text]  # no placeholder left

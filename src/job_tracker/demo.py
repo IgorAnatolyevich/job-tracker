@@ -15,6 +15,7 @@ from datetime import date, datetime, time, timedelta
 from functools import partial
 
 from .domain.models import InterviewKind, InterviewOutcome, NewApplication
+from .domain.reminders import DEFAULT_FOLLOW_UP_DAYS
 from .domain.statuses import Status
 from .services import Tracker, local_now
 from .storage import Storage
@@ -390,7 +391,7 @@ def fill_demo(storage: Storage, *, now: datetime | None = None) -> None:
     clock.now = now
 
 
-def demo_tracker(*, follow_up_days: int | None = 7) -> Tracker:
+def demo_tracker(*, follow_up_days: int | None = DEFAULT_FOLLOW_UP_DAYS) -> Tracker:
     """A tracker over a fresh in-memory demo database, running on the real clock."""
     storage = Storage(":memory:")
     fill_demo(storage)

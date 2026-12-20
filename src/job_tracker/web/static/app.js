@@ -1,10 +1,9 @@
 "use strict";
-// Read-only dashboard. Every element is built with textContent: stored text comes from
-// job postings and emails and must never be interpreted as HTML.
+// The dashboard page. It only draws: which statuses are columns, how quiet is too quiet and
+// where a card may move all come from the server, so the rules live in one place.
+// Every element is built with textContent: stored text comes from job postings and emails
+// and must never be interpreted as HTML.
 
-const OPEN = ["wishlist", "applied", "screening", "interview", "offer"];
-const CLOSED = ["rejected", "ghosted", "withdrawn"];
-const WAITING = new Set(["applied", "screening", "interview", "offer"]);
 const LABEL = {
   wishlist: "Wishlist", applied: "Applied", screening: "Screening", interview: "Interview",
   offer: "Offer", rejected: "Rejected", ghosted: "Ghosted", withdrawn: "Withdrawn",
@@ -19,14 +18,15 @@ const SOURCE = {
   linkedin: "LinkedIn", greenhouse: "Greenhouse", workable: "Workable", recruitee: "Recruitee",
   other: "Company site", none: "No link",
 };
-const WARN_DAYS = 7;
-const CRIT_DAYS = 14;
+// Card style per attention level (decided by the server).
+const LEVEL = { none: "", quiet: "warn", stale: "crit" };
+const ICON = { none: "", quiet: "● ", stale: "▲ " };
 const SVG = "http://www.w3.org/2000/svg";
 
 const $ = (id) => document.getElementById(id);
 
 // Set from /api/dashboard: the write token, the allowed moves, and whether writes are off.
-const state = { token: null, readOnly: true, transitions: {}, apps: new Map() };
+const state = { token: null, readOnly: true, apps: new Map() };
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -149,18 +149,14 @@ function renderToday(summary) {
 
 function card(item, today) {
   const app = item.application;
-  // A booked interview is not silence, whatever the date of the last status change.
-  const level = WAITING.has(app.status) && !item.next_interview
-    ? item.quiet_days >= CRIT_DAYS ? "crit" : item.quiet_days >= WARN_DAYS ? "warn" : ""
-    : "";
+  const level = LEVEL[item.attention] || "";
   const meta = [];
   if (item.next_interview) {
     meta.push(el("span", { class: "next",
       text: `${label(item.next_interview.kind)} ${whenLabel(item.next_interview.scheduled_at, today)}` }));
   }
-  if (WAITING.has(app.status) && !item.next_interview) {
-    const icon = level === "crit" ? "▲ " : level === "warn" ? "● " : "";
-    meta.push(el("span", { class: "age", text: `${icon}${item.quiet_days} d quiet`,
+  if (item.waiting) {
+    meta.push(el("span", { class: "age", text: `${ICON[item.attention] || ""}${item.quiet_days} d quiet`,
       title: `No news since ${fmtDay(item.last_activity)}` }));
   } else if (item.next_interview) {
     // the interview line above says enough
@@ -170,7 +166,7 @@ function card(item, today) {
     meta.push(el("span", { text: `${label(app.status)} ${fmtDay(item.last_activity)}` }));
   }
   for (const tag of app.tags) meta.push(el("span", { class: "tag", text: tag }));
-  const movable = !state.readOnly && (state.transitions[app.status] || []).length > 0;
+  const movable = !state.readOnly && item.moves.length > 0;
   // A div acting as a button: Firefox does not drag <button> elements.
   return el("div", {
     class: `app ${level}`, role: "button", tabindex: "0", draggable: movable ? "true" : null,
@@ -178,7 +174,7 @@ function card(item, today) {
     onkeydown: (e) => {
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openApp(app.id); }
     },
-    ondragstart: (e) => startDrag(e, app), ondragend: endDrag,
+    ondragstart: (e) => startDrag(e, item), ondragend: endDrag,
   },
   el("div", { class: "company", text: app.company }),
   el("div", { class: "role", text: app.role }),
@@ -189,11 +185,12 @@ function card(item, today) {
 
 let dragged = null;
 
-function startDrag(event, app) {
+function startDrag(event, item) {
+  const app = item.application;
   dragged = app;
   event.dataTransfer.effectAllowed = "move";
   event.dataTransfer.setData("text/plain", String(app.id));
-  const allowed = new Set(state.transitions[app.status] || []);
+  const allowed = new Set(item.moves);
   for (const zone of document.querySelectorAll("[data-status]")) {
     zone.classList.toggle("can-drop", allowed.has(zone.dataset.status));
     zone.classList.toggle("no-drop", !allowed.has(zone.dataset.status) && zone.dataset.status !== app.status);
@@ -246,7 +243,8 @@ async function moveTo(app, status) {
   try {
     await post(`/api/applications/${app.id}/status`, { status });
     await load();
-    toast(`${app.company}: ${label(app.status)} → ${label(status)}`, "Undo", () => undo(app));
+    toast(`${app.company}: ${label(app.status)} → ${label(status)}`, "Undo",
+      () => undo(app, app.status, status));
     return true;
   } catch (err) {
     toast(`Could not move ${app.company}: ${err.message}`);
@@ -254,9 +252,11 @@ async function moveTo(app, status) {
   }
 }
 
-async function undo(app) {
+// Undo exactly the change shown: if someone (the assistant) changed the status meanwhile,
+// the server refuses instead of taking back their change.
+async function undo(app, from, to) {
   try {
-    const result = await post(`/api/applications/${app.id}/undo`);
+    const result = await post(`/api/applications/${app.id}/undo`, { from, to });
     await load();
     toast(`${app.company} is back in ${label(result.application.status)}`);
     return true;
@@ -284,23 +284,23 @@ function toast(message, action, onAction) {
 
 function renderBoard(board, today) {
   state.apps = new Map(board.items.map((i) => [i.application.id, i.application]));
-  const byStatus = Object.fromEntries([...OPEN, ...CLOSED].map((s) => [s, []]));
+  // Items arrive quietest first; columns and closed statuses come from the server too.
+  const byStatus = Object.fromEntries([...board.columns, ...board.closed].map((s) => [s, []]));
   for (const item of board.items) byStatus[item.application.status]?.push(item);
-  // Quietest first in the waiting columns; the wishlist and offers by name.
-  for (const s of OPEN) {
-    if (!WAITING.has(s)) byStatus[s].sort((a, b) => a.application.company.localeCompare(b.application.company));
-  }
+  $("legend-quiet").textContent = `quiet ${board.quiet_after}–${board.stale_after - 1} days`;
+  $("legend-stale").textContent = `quiet ${board.stale_after}+ days`;
+  $("board").style.setProperty("--columns", board.columns.length);
   $("board").replaceChildren(
-    ...OPEN.map((s) =>
+    ...board.columns.map((s) =>
       dropZone(el("div", { class: "column" },
         el("h3", {}, label(s), el("span", { class: "count", text: byStatus[s].length })),
         byStatus[s].map((item) => card(item, today))), s))
   );
-  $("dropzones").replaceChildren(...CLOSED.map((s) =>
+  $("dropzones").replaceChildren(...board.closed.map((s) =>
     dropZone(el("div", { class: "dropzone" }, el("span", { text: `Move to ${label(s)}` })), s)));
-  const closed = CLOSED.flatMap((s) => byStatus[s])
+  const closed = board.closed.flatMap((s) => byStatus[s])
     .sort((a, b) => b.last_activity.localeCompare(a.last_activity));
-  const counts = CLOSED.filter((s) => byStatus[s].length)
+  const counts = board.closed.filter((s) => byStatus[s].length)
     .map((s) => `${byStatus[s].length} ${label(s).toLowerCase()}`).join(", ");
   $("closed-summary").textContent = closed.length ? `Closed: ${counts}` : "Closed: none yet";
   $("closed").replaceChildren(...closed.map((item) => card(item, today)));
@@ -487,7 +487,7 @@ async function openApp(id) {
     el("h2", { text: app.company }),
     el("p", { class: "role", text: app.role }),
     el("dl", { class: "facts" }, facts.flatMap(([k, v]) => [el("dt", { text: k }), el("dd", {}, v)])),
-    moveControls(app, d.history),
+    moveControls(app, d.moves, d.history),
     el("h3", { text: "History" }),
     el("ul", { class: "timeline" }, events.map((e) =>
       el("li", { class: `ev-${e.kind}` },
@@ -500,9 +500,8 @@ async function openApp(id) {
   $("close").focus();
 }
 
-function moveControls(app, history) {
+function moveControls(app, targets, history) {
   if (state.readOnly) return null;
-  const targets = OPEN.concat(CLOSED).filter((s) => (state.transitions[app.status] || []).includes(s));
   const last = history[history.length - 1];
   const reopen = async (ok) => { if (await ok) openApp(app.id); };
   const buttons = targets.map((s) =>
@@ -510,7 +509,7 @@ function moveControls(app, history) {
   const undoButton = last && last.from_status
     ? el("button", { type: "button", class: "pill ghost",
       text: `Undo ${label(last.from_status)} → ${label(last.to_status)}`,
-      onclick: () => reopen(undo(app)) })
+      onclick: () => reopen(undo(app, last.from_status, last.to_status)) })
     : null;
   if (!buttons.length && !undoButton) return null;
   return el("div", { class: "moves" },
@@ -545,7 +544,6 @@ async function load() {
     const { summary, board, analytics } = data;
     state.token = data.token;
     state.readOnly = data.read_only;
-    state.transitions = data.transitions;
     $("demo").hidden = !data.demo;
     $("drag-hint").hidden = data.read_only;
     $("today").textContent = parseDay(summary.today).toLocaleDateString("en-GB",

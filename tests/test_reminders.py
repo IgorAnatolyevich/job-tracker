@@ -310,3 +310,94 @@ def test_quiet_applications_use_the_latest_real_change() -> None:
     [quiet] = reminders.quiet_applications([app], history, now=now)
     assert (quiet.last_activity, quiet.quiet_days) == (date(2026, 12, 8), 10)
     assert reminders.quiet_applications([app], history, now=now, min_days=11) == []
+
+
+# -- attention and the board -------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("status", "quiet_days", "booked", "expected"),
+    [
+        (Status.APPLIED, 3, False, reminders.Attention.NONE),
+        (Status.APPLIED, 7, False, reminders.Attention.QUIET),
+        (Status.SCREENING, 13, False, reminders.Attention.QUIET),
+        (Status.OFFER, 14, False, reminders.Attention.STALE),
+        (Status.INTERVIEW, 30, True, reminders.Attention.NONE),  # a booked meeting is not silence
+        (Status.WISHLIST, 60, False, reminders.Attention.NONE),  # nobody to wait for
+        (Status.GHOSTED, 60, False, reminders.Attention.NONE),
+        (Status.REJECTED, 60, False, reminders.Attention.NONE),
+    ],
+)
+def test_attention(
+    status: Status, quiet_days: int, booked: bool, expected: reminders.Attention
+) -> None:
+    level = reminders.attention(
+        status, quiet_days, interview_booked=booked, quiet_after=7, stale_after=14
+    )
+    assert level is expected
+
+
+def test_attention_when_follow_ups_come_later_than_ghosting() -> None:
+    level = reminders.attention(
+        Status.APPLIED, 15, interview_booked=False, quiet_after=20, stale_after=14
+    )
+    assert level is reminders.Attention.STALE
+
+
+def test_board_follows_the_follow_up_setting(storage: Storage, clock: FakeClock) -> None:
+    tracker = Tracker.create(storage, clock, follow_up_days=3)
+    add(tracker, "Acme", applied_on=date(2026, 12, 14))  # 4 days quiet
+    board = tracker.reminders.board()
+    assert (board.quiet_after, board.stale_after) == (3, 14)
+    assert board.items[0].attention is reminders.Attention.QUIET
+    assert board.columns == [
+        Status.WISHLIST,
+        Status.APPLIED,
+        Status.SCREENING,
+        Status.INTERVIEW,
+        Status.OFFER,
+    ]
+    assert board.closed == [Status.REJECTED, Status.GHOSTED, Status.WITHDRAWN]
+
+
+def test_board_items_carry_their_moves(tracker: Tracker) -> None:
+    app = add(tracker, "Acme", applied_on=date(2026, 12, 1))
+    item = tracker.reminders.board().items[0]
+    assert item.moves == [
+        Status.SCREENING,
+        Status.INTERVIEW,
+        Status.OFFER,
+        Status.REJECTED,
+        Status.GHOSTED,
+        Status.WITHDRAWN,
+    ]
+    assert tracker.applications.details(app.id).moves == item.moves
+    tracker.applications.change_status(app.id, Status.REJECTED)
+    assert tracker.reminders.board().items[0].moves == []
+
+
+def test_a_meeting_under_way_still_counts_as_booked(tracker: Tracker, clock: FakeClock) -> None:
+    from job_tracker.domain.models import InterviewKind
+
+    app = add(tracker, "Acme", applied_on=date(2026, 11, 1))
+    tracker.interviews.schedule(
+        app.id, datetime(2026, 12, 18, 13, 0), InterviewKind.TECHNICAL, duration_minutes=90
+    )
+    clock.advance(hours=1, minutes=30)  # 13:30, half way through
+    item = tracker.reminders.board().items[0]
+    assert item.next_interview is not None
+    assert (item.waiting, item.attention) == (False, reminders.Attention.NONE)
+    clock.advance(hours=1)  # 14:30, it is over
+    item = tracker.reminders.board().items[0]
+    assert item.next_interview is None
+    assert item.waiting is True
+
+
+def test_a_closed_application_shows_no_meeting(tracker: Tracker) -> None:
+    from job_tracker.domain.models import InterviewKind
+
+    app = add(tracker, "Acme", applied_on=date(2026, 12, 10))
+    tracker.interviews.schedule(app.id, datetime(2026, 12, 21, 10, 0), InterviewKind.HR)
+    tracker.applications.change_status(app.id, Status.REJECTED)
+    item = tracker.reminders.board().items[0]
+    assert item.next_interview is None and item.waiting is False

@@ -6,18 +6,67 @@ missing ones in order and records the count in ``PRAGMA user_version``.
 
 import sqlite3
 from collections.abc import Callable
-
-from ..domain.urls import clean_url
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 Migration = str | Callable[[sqlite3.Connection], None]
 
+# -- migration 4: URL cleaning as it was when the migration shipped ---------------------------
+# A frozen copy, not an import of domain.urls: a migration must do the same thing on every
+# database it ever runs on, even after the live cleaning rules change.
+
+_V4_TRACKING_PARAMS = frozenset(
+    {
+        "trackingid",
+        "ebp",
+        "openbottomsheet",
+        "isjobsearch",
+        "ebskey",
+        "ebsns",
+        "gh_src",
+        "fbclid",
+        "gclid",
+        "mc_cid",
+        "mc_eid",
+        "refid",
+        "trk",
+    }
+)
+
+
+def _v4_clean_url(raw: str) -> str:
+    raw = raw.strip()
+    try:
+        parts = urlsplit(raw)
+        port = parts.port
+    except ValueError:
+        raise ValueError(raw) from None
+    scheme = parts.scheme.lower()
+    host = (parts.hostname or "").lower().removeprefix("www.")
+    if scheme not in {"http", "https"} or not host:
+        raise ValueError(raw)
+    if ":" in host:
+        host = f"[{host}]"
+    netloc = f"{host}:{port}" if port else host
+    path = parts.path.rstrip("/")
+    linkedin = host == "linkedin.com" or host.endswith(".linkedin.com")
+    if linkedin and path.startswith("/jobs/view/"):
+        query = ""
+    else:
+        kept = sorted(
+            (k, v)
+            for k, v in parse_qsl(parts.query, keep_blank_values=True)
+            if k.lower() not in _V4_TRACKING_PARAMS and not k.lower().startswith("utm_")
+        )
+        query = urlencode(kept)
+    return urlunsplit((scheme, netloc, path, query, ""))
+
 
 def _reclean_urls(conn: sqlite3.Connection) -> None:
-    """Store every URL in its current canonical form (query parameters are now sorted)."""
+    """Store every URL in its canonical form of the time (query parameters sorted)."""
     rows = conn.execute("SELECT id, url FROM applications WHERE url IS NOT NULL").fetchall()
     for app_id, url in rows:
         try:
-            cleaned = clean_url(url)
+            cleaned = _v4_clean_url(url)
         except ValueError:
             continue  # stored before validation existed: leave it as it is
         if cleaned != url:

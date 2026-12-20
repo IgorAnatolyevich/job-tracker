@@ -14,6 +14,9 @@ from pathlib import Path
 
 from . import migrations
 
+# Seconds to wait for another connection's write lock before giving up.
+DEFAULT_BUSY_TIMEOUT = 10.0
+
 
 class SchemaTooNewError(RuntimeError):
     """The database was written by a newer version of job-tracker."""
@@ -34,7 +37,9 @@ def _create_private(db: Path) -> None:
 
 
 class Database:
-    def __init__(self, path: str | Path = ":memory:", *, busy_timeout: float = 10.0) -> None:
+    def __init__(
+        self, path: str | Path = ":memory:", *, busy_timeout: float = DEFAULT_BUSY_TIMEOUT
+    ) -> None:
         target = str(path)
         if target != ":memory:":
             resolved = Path(path).expanduser()

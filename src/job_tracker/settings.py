@@ -8,27 +8,31 @@ from typing import Self
 
 from .domain.reminders import DEFAULT_FOLLOW_UP_DAYS
 
+# The environment variables the tracker reads, and where its files go by default.
+ENV_DB = "JOB_TRACKER_DB"
+ENV_FOLLOW_UP_DAYS = "JOB_TRACKER_FOLLOW_UP_DAYS"
+DEFAULT_DB_PATH = Path("~") / ".job-tracker" / "tracker.db"
+EXPORTS_FOLDER = "exports"
+DEMO_EXPORTS_FOLDER = "demo-exports"
+
 
 def default_db_path(env: Mapping[str, str] = os.environ) -> Path:
-    """JOB_TRACKER_DB, or ~/.job-tracker/tracker.db; ``~`` is expanded."""
-    override = env.get("JOB_TRACKER_DB")
-    path = Path(override) if override else Path.home() / ".job-tracker" / "tracker.db"
-    return path.expanduser()
+    """ENV_DB, or DEFAULT_DB_PATH; ``~`` is expanded."""
+    override = env.get(ENV_DB)
+    return (Path(override) if override else DEFAULT_DB_PATH).expanduser()
 
 
 def follow_up_days_from_env(env: Mapping[str, str] = os.environ) -> int | None:
-    """JOB_TRACKER_FOLLOW_UP_DAYS: days until the automatic follow-up; 0 turns it off."""
-    raw = env.get("JOB_TRACKER_FOLLOW_UP_DAYS")
+    """ENV_FOLLOW_UP_DAYS: days until the automatic follow-up; 0 turns it off."""
+    raw = env.get(ENV_FOLLOW_UP_DAYS)
     if raw is None or not raw.strip():
         return DEFAULT_FOLLOW_UP_DAYS
     try:
         days = int(raw)
     except ValueError:
-        raise SystemExit(
-            f"JOB_TRACKER_FOLLOW_UP_DAYS must be a whole number, got {raw!r}"
-        ) from None
+        raise SystemExit(f"{ENV_FOLLOW_UP_DAYS} must be a whole number, got {raw!r}") from None
     if days < 0:
-        raise SystemExit("JOB_TRACKER_FOLLOW_UP_DAYS must not be negative")
+        raise SystemExit(f"{ENV_FOLLOW_UP_DAYS} must not be negative")
     return days or None
 
 
@@ -40,7 +44,12 @@ class Settings:
     @property
     def export_dir(self) -> Path:
         """Exports go next to the database."""
-        return self.db_path.parent / "exports"
+        return self.db_path.parent / EXPORTS_FOLDER
+
+    @property
+    def demo_export_dir(self) -> Path:
+        """Exports of the demo, kept apart from the real ones."""
+        return self.db_path.parent / DEMO_EXPORTS_FOLDER
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] = os.environ) -> Self:

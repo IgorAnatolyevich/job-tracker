@@ -99,7 +99,7 @@ section { margin-top: 28px; }
 
 /* Board */
 .board {
-  display: grid; grid-template-columns: repeat(5, minmax(200px, 1fr)); gap: 12px;
+  display: grid; grid-template-columns: repeat(var(--columns, 5), minmax(200px, 1fr)); gap: 12px;
   overflow-x: auto; padding-bottom: 4px;
 }
 .column { background: var(--surface-2); border-radius: 12px; padding: 10px; min-height: 120px; }
@@ -231,7 +231,7 @@ section { margin-top: 28px; }
 .timeline .text { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 @media (max-width: 900px) {
-  .board { grid-template-columns: repeat(5, 220px); }
+  .board { grid-template-columns: repeat(var(--columns, 5), 220px); }
   .charts { grid-template-columns: 1fr; }
 }
 @media (forced-colors: active) {

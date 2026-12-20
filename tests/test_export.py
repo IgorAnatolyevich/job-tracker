@@ -8,8 +8,8 @@ import pytest
 
 from job_tracker.domain.export import applications_csv, interviews_csv
 from job_tracker.domain.models import InterviewKind, NewApplication
+from job_tracker.files import write_text_files
 from job_tracker.services import Tracker
-from job_tracker.storage.files import write_text_files
 
 from .conftest import UTC_PLUS_2
 

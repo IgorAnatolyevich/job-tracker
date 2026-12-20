@@ -11,6 +11,7 @@ from .server import build_server
 from .services import Tracker
 from .settings import Settings
 from .storage import Storage
+from .web.app import DEFAULT_PORT
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -37,7 +38,10 @@ def _parser() -> argparse.ArgumentParser:
         help="dashboard: show only, no moving applications between statuses",
     )
     parser.add_argument(
-        "--port", type=int, default=None, help="dashboard port (default 8765, or a free one)"
+        "--port",
+        type=int,
+        default=None,
+        help=f"dashboard port (default {DEFAULT_PORT}, or a free one)",
     )
     parser.add_argument(
         "--no-browser", action="store_true", help="print the dashboard address, do not open it"
@@ -59,7 +63,6 @@ def main(argv: Sequence[str] | None = None) -> None:
         tracker = Tracker.create(Storage(settings.db_path), follow_up_days=settings.follow_up_days)
     if args.web:
         from .web import serve
-        from .web.app import DEFAULT_PORT
 
         port = DEFAULT_PORT if args.port is None else args.port
         serve(
@@ -72,8 +75,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     elif args.demo:
         from .demo import DEMO_NOTICE
 
-        exports = settings.db_path.parent / "demo-exports"
-        build_server(tracker, export_dir=exports, notice=DEMO_NOTICE).run("stdio")
+        build_server(tracker, export_dir=settings.demo_export_dir, notice=DEMO_NOTICE).run("stdio")
     else:
         build_server(tracker, export_dir=settings.export_dir).run("stdio")
 

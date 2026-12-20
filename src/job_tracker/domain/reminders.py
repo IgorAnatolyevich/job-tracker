@@ -6,6 +6,7 @@ decides when to call them and stores the results.
 
 from collections.abc import Iterable
 from datetime import date, datetime, timedelta
+from enum import StrEnum
 
 from pydantic import BaseModel, Field
 
@@ -14,6 +15,36 @@ from .statuses import NO_FOLLOW_UP_STATUSES, WAITING_STATUSES, Status
 
 DEFAULT_FOLLOW_UP_DAYS = 7
 DEFAULT_QUIET_DAYS = 14
+
+
+class Attention(StrEnum):
+    """How much an application's silence calls for a look."""
+
+    NONE = "none"
+    QUIET = "quiet"  # no news for a while: time for a follow-up
+    STALE = "stale"  # no news for long: it may be ghosting
+
+
+def attention(
+    status: Status,
+    quiet_days: int,
+    *,
+    interview_booked: bool,
+    quiet_after: int,
+    stale_after: int = DEFAULT_QUIET_DAYS,
+) -> Attention:
+    """Silence only counts while the next move is the company's.
+
+    A booked interview is not silence, whatever the date of the last status change; the
+    wishlist and closed applications wait for nobody.
+    """
+    if status not in WAITING_STATUSES or interview_booked:
+        return Attention.NONE
+    if quiet_days >= stale_after:
+        return Attention.STALE
+    if quiet_days >= min(quiet_after, stale_after):
+        return Attention.QUIET
+    return Attention.NONE
 
 
 class QuietApplication(BaseModel):

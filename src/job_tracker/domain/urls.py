@@ -28,8 +28,10 @@ _TRACKING_PARAMS = frozenset(
 )
 _TRACKING_PREFIXES = ("utm_",)
 
+LINKEDIN_DOMAIN = "linkedin.com"
+
 _BOARDS = (
-    ("linkedin.com", "linkedin"),
+    (LINKEDIN_DOMAIN, "linkedin"),
     ("greenhouse.io", "greenhouse"),
     ("workable.com", "workable"),
     ("recruitee.com", "recruitee"),
@@ -70,7 +72,7 @@ def clean_url(raw: str) -> str:
     netloc = f"{host}:{port}" if port else host
     path = parts.path.rstrip("/")
 
-    if _host_matches(host, "linkedin.com") and path.startswith("/jobs/view/"):
+    if _host_matches(host, LINKEDIN_DOMAIN) and path.startswith("/jobs/view/"):
         query = ""
     else:
         kept = sorted(

@@ -220,6 +220,20 @@ def test_undo_takes_back_a_wrong_change(tracker: Tracker) -> None:
     assert tracker.applications.change_status(app.id, Status.INTERVIEW).status is Status.INTERVIEW
 
 
+def test_undo_refuses_when_the_latest_change_is_not_the_one_meant(tracker: Tracker) -> None:
+    # The dashboard offers Undo for its own move; meanwhile the assistant moved it on.
+    app = applied(tracker, "Acme")
+    tracker.applications.change_status(app.id, Status.SCREENING)
+    tracker.applications.change_status(app.id, Status.INTERVIEW)
+    with pytest.raises(NotAllowedError, match="screening -> interview, not applied -> screening"):
+        tracker.applications.undo_status_change(app.id, expected=(Status.APPLIED, Status.SCREENING))
+    assert tracker.applications.get(app.id).status is Status.INTERVIEW
+    undone = tracker.applications.undo_status_change(
+        app.id, expected=(Status.SCREENING, Status.INTERVIEW)
+    )
+    assert undone.application.status is Status.SCREENING
+
+
 def test_undo_can_reopen_a_finished_application(tracker: Tracker) -> None:
     app = applied(tracker, "Acme")
     tracker.applications.change_status(app.id, Status.REJECTED)
@@ -613,3 +627,37 @@ def test_search_and_duplicates_ignore_case_spacing_and_yo(tracker: Tracker) -> N
     assert [a.company for a in tracker.applications.search(tag="удаленка")] == ["Ёлка"]
     with pytest.raises(DuplicateApplicationError, match="already tracked"):
         tracker.applications.add(NewApplication(company="елка", role="backend developer"))
+
+
+# -- times in the user's timezone ----------------------------------------------------------
+
+
+def test_every_public_service_method_returns_local_times(tracker: Tracker) -> None:
+    services = [tracker.applications, tracker.interviews, tracker.reminders, tracker.reports]
+    missed = [
+        f"{type(service).__name__}.{name}"
+        for service in services
+        for name, member in vars(type(service)).items()
+        if callable(member)
+        and not name.startswith("_")
+        and not getattr(member, "__localized__", False)
+    ]
+    assert missed == []
+
+
+def test_all_times_in_a_reply_are_in_the_users_timezone(tracker: Tracker) -> None:
+    from job_tracker.domain.models import InterviewKind
+
+    app = applied(tracker, "Acme")
+    tracker.applications.add_note(app.id, "called them")
+    tracker.applications.change_status(app.id, Status.SCREENING)
+    tracker.interviews.schedule(app.id, datetime(2026, 12, 21, 10, 0), InterviewKind.HR)
+    details = tracker.applications.details(app.id)
+    stamps = [
+        details.application.created_at,
+        details.application.updated_at,
+        *(n.created_at for n in details.notes),
+        *(h.changed_at for h in details.history),
+        *(i.scheduled_at for i in details.interviews),
+    ]
+    assert {s.utcoffset() for s in stamps} == {UTC_PLUS_2.utcoffset(None)}

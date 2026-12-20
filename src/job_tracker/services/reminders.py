@@ -1,4 +1,4 @@
-"""Reminders: follow-ups due, applications going quiet, the daily summary."""
+"""Reminders: follow-ups due, applications going quiet, the daily summary and the board."""
 
 from collections.abc import Sequence
 from datetime import date, timedelta
@@ -7,11 +7,24 @@ from pydantic import BaseModel, Field
 
 from ..domain import reminders
 from ..domain.errors import InvalidInputError
-from ..domain.models import Application
-from ..domain.reminders import DEFAULT_QUIET_DAYS, QuietApplication
-from ..domain.statuses import ACTIVE_STATUSES, GHOSTABLE_STATUSES, OPEN_STATUSES, Status
+from ..domain.models import Application, Interview
+from ..domain.reminders import (
+    DEFAULT_FOLLOW_UP_DAYS,
+    DEFAULT_QUIET_DAYS,
+    Attention,
+    QuietApplication,
+)
+from ..domain.statuses import (
+    ACTIVE_STATUSES,
+    CLOSED_STATUSES,
+    GHOSTABLE_STATUSES,
+    OPEN_STATUSES,
+    WAITING_STATUSES,
+    Status,
+    allowed_moves,
+)
 from .applications import ApplicationService
-from .context import ServiceContext
+from .context import ServiceContext, localized
 from .interviews import InterviewService, InterviewWithApplication
 
 
@@ -47,6 +60,31 @@ class DailySummary(BaseModel):
     quiet_days: int
 
 
+class BoardItem(BaseModel):
+    application: Application
+    last_activity: date = Field(
+        description="Last recorded status change, or the application date if none since"
+    )
+    quiet_days: int = Field(description="Days since last_activity")
+    waiting: bool = Field(
+        description="The next move is the company's and no meeting is booked: the quiet days "
+        "are silence"
+    )
+    attention: Attention = Field(description="How much the silence calls for a look")
+    next_interview: Interview | None = Field(
+        description="The next scheduled meeting, or the one under way"
+    )
+    moves: list[Status] = Field(description="Statuses it may move to now")
+
+
+class Board(BaseModel):
+    columns: list[Status] = Field(description="Statuses shown as columns, in process order")
+    closed: list[Status] = Field(description="Statuses of applications out of the running")
+    quiet_after: int = Field(description="Days of silence after which attention is 'quiet'")
+    stale_after: int = Field(description="Days of silence after which attention is 'stale'")
+    items: list[BoardItem] = Field(description="Every application, quietest first")
+
+
 def _check_quiet_days(quiet_days: int) -> None:
     if quiet_days < 1:
         raise InvalidInputError("quiet_days must be at least 1")
@@ -64,6 +102,11 @@ class ReminderService:
         self._applications = applications
         self._interviews = interviews
 
+    @property
+    def ctx(self) -> ServiceContext:
+        return self._ctx
+
+    @localized
     def follow_ups_due(self, within_days: int = 0) -> list[Application]:
         """Open applications whose follow-up date is today or earlier (or within N days)."""
         if within_days < 0:
@@ -73,11 +116,13 @@ class ReminderService:
             statuses=sorted(OPEN_STATUSES), follow_up_on_or_before=horizon, limit=None
         )
 
+    @localized
     def ghost_candidates(self, quiet_days: int = DEFAULT_QUIET_DAYS) -> list[QuietApplication]:
         """Applied, screening or interview with no news for at least ``quiet_days`` days."""
         _check_quiet_days(quiet_days)
         return self._quiet(GHOSTABLE_STATUSES, quiet_days)
 
+    @localized
     def mark_ghosted(
         self, app_ids: Sequence[int], quiet_days: int = DEFAULT_QUIET_DAYS
     ) -> GhostResult:
@@ -102,6 +147,7 @@ class ReminderService:
                 marked.append(self._applications.change_status(app_id, Status.GHOSTED, note))
         return GhostResult(marked=marked, skipped=skipped)
 
+    @localized
     def daily_summary(self, quiet_days: int = DEFAULT_QUIET_DAYS) -> DailySummary:
         """What needs attention today."""
         _check_quiet_days(quiet_days)
@@ -114,6 +160,40 @@ class ReminderService:
             going_quiet=self.ghost_candidates(quiet_days),
             waiting_for_reply=len(self._storage.search(statuses=[Status.APPLIED], limit=None)),
             quiet_days=quiet_days,
+        )
+
+    @localized
+    def board(self) -> Board:
+        """Every application with its silence, the attention it needs and where it may go."""
+        quiet_after = self._ctx.follow_up_days or DEFAULT_FOLLOW_UP_DAYS
+        upcoming = self._interviews.next_by_application()
+        items = []
+        for q in self._quiet(frozenset(Status)):
+            status = q.application.status
+            booked = status not in CLOSED_STATUSES and q.application.id in upcoming
+            items.append(
+                BoardItem(
+                    application=q.application,
+                    last_activity=q.last_activity,
+                    quiet_days=q.quiet_days,
+                    waiting=status in WAITING_STATUSES and not booked,
+                    attention=reminders.attention(
+                        status,
+                        q.quiet_days,
+                        interview_booked=booked,
+                        quiet_after=quiet_after,
+                        stale_after=DEFAULT_QUIET_DAYS,
+                    ),
+                    next_interview=upcoming.get(q.application.id) if booked else None,
+                    moves=allowed_moves(status),
+                )
+            )
+        return Board(
+            columns=[s for s in Status if s not in CLOSED_STATUSES],
+            closed=[s for s in Status if s in CLOSED_STATUSES],
+            quiet_after=min(quiet_after, DEFAULT_QUIET_DAYS),
+            stale_after=DEFAULT_QUIET_DAYS,
+            items=items,
         )
 
     def _quiet(self, statuses: frozenset[Status], min_days: int = 0) -> list[QuietApplication]:

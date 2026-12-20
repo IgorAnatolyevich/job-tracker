@@ -27,11 +27,16 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ..domain.errors import InvalidInputError, NotAllowedError, NotFoundError, TrackerError
-from ..domain.statuses import TRANSITIONS, Status
+from ..domain.statuses import Status
 from ..services import Tracker
 
 DEFAULT_PORT = 8765
+# The loopback address the dashboard listens on, and the names a browser may use for it.
+LOOPBACK = "127.0.0.1"
+_LOCAL_NAMES = (LOOPBACK, "localhost")
 MAX_BODY = 4096
+# A refused body is still read up to this size, so the refusal reaches the client.
+MAX_DRAIN = 1 << 20
 
 _STATIC: dict[str, tuple[str, str]] = {
     "/": ("index.html", "text/html; charset=utf-8"),
@@ -74,6 +79,12 @@ def _app_id(path: str, prefix: str, suffix: str = "") -> int | None:
     return int(middle) if middle.isdigit() else None
 
 
+def _status(value: object) -> Status:
+    if isinstance(value, str) and value in Status.__members__.values():
+        return Status(value)
+    raise _HttpError(HTTPStatus.BAD_REQUEST, f"unknown status: {value!r}")
+
+
 class _Handler(BaseHTTPRequestHandler):
     server: "DashboardServer"
     server_version = "job-tracker"
@@ -89,8 +100,22 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         self._handle(self._post, head=False)
 
-    def _reject_method(self) -> None:
+    def _discard_body(self) -> None:
+        """Read and drop a request body before refusing it, then close the connection.
+
+        Closing with unread data makes Windows reset the connection, so the client would
+        see a network error instead of the refusal.
+        """
         self.close_connection = True
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return
+        if 0 < length <= MAX_DRAIN:
+            self.rfile.read(length)
+
+    def _reject_method(self) -> None:
+        self._discard_body()
         allowed = "GET, HEAD" if self.server.read_only else "GET, HEAD, POST"
         self._send(HTTPStatus.METHOD_NOT_ALLOWED, b"", "text/plain", extra={"Allow": allowed})
 
@@ -98,7 +123,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _handle(self, handler: Any, *, head: bool) -> None:
         if not self.server.host_allowed(self.headers.get("Host")):
-            self.close_connection = True
+            self._discard_body()
             self._send(HTTPStatus.FORBIDDEN, b"Forbidden", "text/plain", head=head)
             return
         try:
@@ -125,9 +150,8 @@ class _Handler(BaseHTTPRequestHandler):
                 "demo": self.server.demo,
                 "read_only": self.server.read_only,
                 "token": None if self.server.read_only else self.server.token,
-                "transitions": {s.value: sorted(t.value for t in TRANSITIONS[s]) for s in Status},
                 "summary": tracker.reminders.daily_summary().model_dump(mode="json"),
-                "board": tracker.reports.board().model_dump(mode="json"),
+                "board": tracker.reminders.board().model_dump(mode="json"),
                 "analytics": tracker.reports.analytics().model_dump(mode="json"),
             }
             self._json(HTTPStatus.OK, data, head=head)
@@ -144,20 +168,32 @@ class _Handler(BaseHTTPRequestHandler):
         body = self._checked_body()
         applications = self.server.tracker.applications
         if (app_id := _app_id(path, "/api/applications/", "/status")) is not None:
-            status = body.get("status")
-            if status not in {s.value for s in Status}:
-                raise _HttpError(HTTPStatus.BAD_REQUEST, f"unknown status: {status!r}")
-            moved = applications.change_status(app_id, Status(status))
+            moved = applications.change_status(app_id, _status(body.get("status")))
             self._json(HTTPStatus.OK, moved.model_dump(mode="json"), head=head)
         elif (app_id := _app_id(path, "/api/applications/", "/undo")) is not None:
-            undone = applications.undo_status_change(app_id)
+            expected = None
+            if "from" in body or "to" in body:
+                expected = (_status(body.get("from")), _status(body.get("to")))
+            undone = applications.undo_status_change(app_id, expected=expected)
             self._json(HTTPStatus.OK, undone.model_dump(mode="json"), head=head)
         else:
             raise _HttpError(HTTPStatus.NOT_FOUND, "Not found")
 
     def _checked_body(self) -> dict[str, Any]:
-        """The JSON body of a write, after the checks that it comes from the dashboard."""
-        self.close_connection = True  # never read past a body we refuse
+        """The JSON body of a write, after the checks that it comes from the dashboard.
+
+        The body is read before anything is refused: closing a socket with unread data makes
+        Windows reset the connection, and the client would see a network error instead of
+        the reason.
+        """
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = -1
+        if not 0 <= length <= MAX_DRAIN:
+            self.close_connection = True  # too big to read just to refuse it
+            raise _HttpError(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "body too large")
+        raw = self.rfile.read(length)
         if self.server.read_only:
             raise _HttpError(HTTPStatus.FORBIDDEN, "the dashboard was started read-only")
         if self.headers.get("Origin") not in self.server.origins:
@@ -168,15 +204,10 @@ class _Handler(BaseHTTPRequestHandler):
         content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip()
         if content_type != "application/json":
             raise _HttpError(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "send JSON")
-        try:
-            length = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            length = -1
-        if not 0 <= length <= MAX_BODY:
+        if length > MAX_BODY:
             raise _HttpError(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "body too large")
-        self.close_connection = False
         try:
-            body = json.loads(self.rfile.read(length) or b"{}")
+            body = json.loads(raw or b"{}")
         except (ValueError, UnicodeDecodeError) as exc:
             raise _HttpError(HTTPStatus.BAD_REQUEST, "body is not valid JSON") from exc
         if not isinstance(body, dict):
@@ -231,20 +262,21 @@ class DashboardServer(ThreadingHTTPServer):
         self.read_only = read_only
         self.token = secrets.token_urlsafe(32)
         try:
-            super().__init__(("127.0.0.1", port), _Handler)
+            super().__init__((LOOPBACK, port), _Handler)
         except OSError:
             if port == 0:
                 raise
-            super().__init__(("127.0.0.1", 0), _Handler)  # taken: any free port
+            super().__init__((LOOPBACK, 0), _Handler)  # taken: any free port
         self.port = self.server_address[1]
-        self.origins = {f"http://127.0.0.1:{self.port}", f"http://localhost:{self.port}"}
+        self.hosts = {f"{name}:{self.port}" for name in _LOCAL_NAMES}
+        self.origins = {f"http://{host}" for host in self.hosts}
 
     @property
     def url(self) -> str:
-        return f"http://127.0.0.1:{self.port}/"
+        return f"http://{LOOPBACK}:{self.port}/"
 
     def host_allowed(self, host: str | None) -> bool:
-        return host in {f"127.0.0.1:{self.port}", f"localhost:{self.port}"}
+        return host in self.hosts
 
 
 def serve(

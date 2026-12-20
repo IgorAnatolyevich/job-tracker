@@ -36,8 +36,10 @@ WAITING_STATUSES = frozenset({Status.APPLIED, Status.SCREENING, Status.INTERVIEW
 ACTIVE_STATUSES = frozenset({Status.SCREENING, Status.INTERVIEW, Status.OFFER})
 # Statuses an application can be ghosted from (an offer is answered, not ghosted).
 GHOSTABLE_STATUSES = frozenset({Status.APPLIED, Status.SCREENING, Status.INTERVIEW})
+# Out of the running: nothing more is expected. No follow-ups; off the board's columns.
+CLOSED_STATUSES = TERMINAL_STATUSES | {Status.GHOSTED}
 # Nothing to wait for: any follow-up date is dropped.
-NO_FOLLOW_UP_STATUSES = TERMINAL_STATUSES | {Status.GHOSTED}
+NO_FOLLOW_UP_STATUSES = CLOSED_STATUSES
 
 # The only status changes allowed: forward through the process, or out of it. A wrong change
 # is undone, never "fixed" by moving backwards, so that the history
@@ -69,6 +71,11 @@ TRANSITIONS: dict[Status, frozenset[Status]] = {
     Status.REJECTED: frozenset(),
     Status.WITHDRAWN: frozenset(),
 }
+
+
+def allowed_moves(current: Status) -> list[Status]:
+    """Where an application in ``current`` may go next, in the order of the process."""
+    return [status for status in Status if status in TRANSITIONS[current]]
 
 
 def check_transition(app_id: int, current: Status, target: Status) -> None:

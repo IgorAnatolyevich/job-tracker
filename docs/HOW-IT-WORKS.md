@@ -78,42 +78,51 @@ folder next to the database.
 
 ## Design
 
-Four layers, each depending only on the ones below it. `tests/test_architecture.py` checks
-this from the imports, so a shortcut across layers fails the build.
+Four layers, each depending only on the ones below it:
+
+    interfaces (server.py, web/, files.py) -> services/ -> storage/ -> domain/
+
+`tests/test_architecture.py` checks this from the imports of every module, and fails on a
+module nobody gave rules to, so a shortcut across layers fails the build. The rules live in
+one place: the dashboard is told which statuses are columns, how quiet is too quiet and
+where a card may move, and only draws. Times leave the services in the user's timezone;
+limits and defaults are named once and quoted from there, also in the tool descriptions.
 
 ```
 job_tracker/
-  __main__.py        Startup: reads the settings, wires storage, services and server.
+  __main__.py        Startup, the composition root: reads the settings, wires storage,
+                     services and the chosen interface.
+  settings.py        JOB_TRACKER_DB, JOB_TRACKER_FOLLOW_UP_DAYS, default paths.
   demo.py            The --demo search: fictional data in memory, dated relative to today.
+  server.py          MCP tools, a thin layer: arguments in, JSON out. Adds tool-specific
+                     hints ("undo it with undo_status_change") to the domain's errors.
   web/               The --web dashboard: a local HTTP server over the services (reads, and
                      status moves guarded against CSRF), and a static page (no inline
                      script, text never parsed as HTML).
-  settings.py        JOB_TRACKER_DB, JOB_TRACKER_FOLLOW_UP_DAYS.
-  server.py          MCP tools, a thin layer: arguments in, JSON out. Adds tool-specific
-                     hints ("undo it with undo_status_change") to the domain's errors.
+  files.py           Files written for the user, such as CSV exports.
   services/          Use cases: check a command against the rules, run it in one
-                     transaction, store the result.
-    applications.py    Adding, the status lifecycle, notes, follow-up dates.
+                     transaction, store the result, return it in local time.
+    applications.py    Adding, the status lifecycle and undo, notes, follow-up dates.
     interviews.py      Scheduling, recording outcomes, what is coming up.
-    reminders.py       Follow-ups due, going quiet, mark_ghosted, the daily summary.
-    reports.py         Analytics and CSV export (text only; the server saves the files).
+    reminders.py       Follow-ups due, going quiet, mark_ghosted, the daily summary, the board.
+    reports.py         Analytics and CSV export (text only; the interface saves the files).
+    limits.py          Limits and defaults of the API, shared with the interfaces.
     tracker.py         The four services wired together.
-    context.py         What they share: storage, clock, settings, time helpers.
+    context.py         What they share: storage, clock, settings, local time.
+    inputs.py          Checking and describing input.
   storage/           Persistence, no business rules: stores and finds what it is given.
     repository.py      Queries over applications, notes, history, interviews.
     database.py        The connection, transactions, applying migrations.
-    migrations.py      The schema as numbered migrations.
-    files.py           Writing export files.
+    migrations.py      The schema as numbered migrations, frozen once shipped.
   domain/            The rules, as plain data in, data out. No SQLite, files or MCP.
     statuses.py        Statuses, the groups the rules use, the transition table.
     models.py          Pydantic models and input validation.
     applications.py    A new application with every default decided.
-    reminders.py       Follow-up planning and quiet applications.
+    reminders.py       Follow-up planning, quiet applications, how urgent the silence is.
     interviews.py      What an interview means for the status and the follow-up.
     analytics.py       Response analytics over applications and status history.
     export.py          CSV text, with formula-like cells defused.
     urls.py            URL cleaning and job-board detection.
-    errors.py          Expected errors, carrying the facts behind them.
 ```
 
 The services depend on each other in one direction: `reminders` → `interviews` →

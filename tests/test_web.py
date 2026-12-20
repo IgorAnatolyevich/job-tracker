@@ -8,6 +8,7 @@ from collections.abc import Iterator
 import pytest
 
 from job_tracker.demo import fill_demo
+from job_tracker.domain.statuses import Status
 from job_tracker.services import Tracker
 from job_tracker.storage import Storage
 from job_tracker.web import DashboardServer
@@ -141,11 +142,14 @@ def status_of(srv: DashboardServer, company: str) -> str:
     return str(details["application"]["status"])
 
 
-def test_the_page_gets_the_token_and_the_allowed_moves(server: DashboardServer) -> None:
+def test_the_page_gets_the_token_and_the_rules_decided(server: DashboardServer) -> None:
     data = json.loads(body(request(server, "/api/dashboard")))
     assert data["token"] == server.token and data["read_only"] is False
-    assert data["transitions"]["rejected"] == []
-    assert "applied" not in data["transitions"]["screening"]
+    items = {i["application"]["company"]: i for i in data["board"]["items"]}
+    assert "applied" not in items["Contoso"]["moves"]  # screening only moves forward
+    assert items["Contoso"]["moves"][0] == "interview"
+    assert data["board"]["columns"][0] == "wishlist"
+    assert items["Tailspin Toys"]["attention"] == "stale"
 
 
 def test_moving_an_application_and_undoing_it(server: DashboardServer) -> None:
@@ -158,6 +162,20 @@ def test_moving_an_application_and_undoing_it(server: DashboardServer) -> None:
     assert undone.status == 200
     assert json.loads(body(undone))["application"]["status"] == "applied"
     assert status_of(server, "Acme") == "applied"
+
+
+def test_undo_takes_back_only_the_change_the_page_made(server: DashboardServer) -> None:
+    acme = app_id(server, "Acme")
+    move(server, f"/api/applications/{acme}/status", {"status": "screening"})
+    server.tracker.applications.change_status(acme, Status.INTERVIEW)  # the assistant, meanwhile
+    response = move(
+        server, f"/api/applications/{acme}/undo", {"from": "applied", "to": "screening"}
+    )
+    assert response.status == 409
+    assert "nothing was undone" in json.loads(body(response))["error"]
+    assert status_of(server, "Acme") == "interview"
+    bad = move(server, f"/api/applications/{acme}/undo", {"from": "applied", "to": "hired"})
+    assert bad.status == 400
 
 
 def test_a_move_against_the_rules_is_refused_with_the_reason(server: DashboardServer) -> None:
@@ -208,6 +226,24 @@ def test_writes_only_come_from_the_dashboard_page(
     )
     assert response.status in (403, 415)
     assert status_of(server, "Acme") == "applied"
+
+
+def test_refusals_reach_the_client_even_with_a_body(server: DashboardServer) -> None:
+    # Unread request data makes Windows reset the connection before the answer is read.
+    payload = json.dumps({"status": "rejected", "pad": "x" * 3000}).encode()
+    for _ in range(20):
+        response = request(
+            server,
+            "/api/applications/1/status",
+            method="POST",
+            headers={"Content-Type": "application/json", "Origin": "https://evil.example"},
+            payload=payload,
+        )
+        assert response.status == 403
+        assert request(server, "/", method="PUT", payload=payload).status == 405
+        assert (
+            request(server, "/", method="POST", host="evil.example", payload=payload).status == 403
+        )
 
 
 def test_an_oversized_body_is_refused_unread(server: DashboardServer) -> None:

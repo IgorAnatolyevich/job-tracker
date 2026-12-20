@@ -1,4 +1,9 @@
-"""Files written for the user to open elsewhere, such as CSV exports."""
+"""Files written for the user to open elsewhere, such as CSV exports.
+
+An interface concern, like the MCP server and the dashboard that use it: the services make
+the text, the interface decides where it goes. Not part of ``storage``, which is the
+database only.
+"""
 
 from collections.abc import Mapping
 from pathlib import Path

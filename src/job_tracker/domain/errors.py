@@ -6,8 +6,6 @@ an interface (the MCP server) adds its own hints.
 
 from typing import TYPE_CHECKING
 
-from pydantic import ValidationError
-
 if TYPE_CHECKING:
     from .statuses import Status
 
@@ -51,12 +49,3 @@ class InvalidTransitionError(NotAllowedError):
 
 class InvalidInputError(TrackerError):
     """An argument is out of range or empty."""
-
-
-def format_validation_error(exc: ValidationError) -> str:
-    """One line per problem, e.g. ``role: Field required``, joined with ``; ``."""
-    parts = []
-    for error in exc.errors():
-        location = ".".join(map(str, error["loc"]))
-        parts.append(f"{location}: {error['msg']}" if location else error["msg"])
-    return "; ".join(parts)

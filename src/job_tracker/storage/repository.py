@@ -25,7 +25,7 @@ from ..domain.models import (
     StatusChange,
 )
 from ..domain.statuses import Status
-from .database import Database
+from .database import DEFAULT_BUSY_TIMEOUT, Database
 
 
 def _ts(moment: datetime) -> str:
@@ -95,7 +95,9 @@ def _to_status_change(row: sqlite3.Row) -> StatusChange:
 
 
 class Storage:
-    def __init__(self, path: str | Path = ":memory:", *, busy_timeout: float = 10.0) -> None:
+    def __init__(
+        self, path: str | Path = ":memory:", *, busy_timeout: float = DEFAULT_BUSY_TIMEOUT
+    ) -> None:
         self._db = Database(path, busy_timeout=busy_timeout)
         self._conn = self._db.conn
         self._lock = self._db.lock

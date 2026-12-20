@@ -127,7 +127,8 @@ uvx job-tracker-mcp --web
 ```
 
 opens a dashboard in your browser: key numbers, what to do today, a board by status where
-applications without news for a week turn amber and after two weeks red, and the analytics as
+applications without news since their follow-up was due (a week by default) turn amber and
+after two weeks red, and the analytics as
 charts. Drag a card to another column to change its status; the same rules apply as when the
 assistant does it (statuses only move forward), and a mistake is one click on *Undo*. Click a
 card for its full history and the same moves as buttons. The page refreshes on its own while

@@ -19,7 +19,6 @@ from .domain.errors import (
     DuplicateApplicationError,
     InvalidTransitionError,
     TrackerError,
-    format_validation_error,
 )
 from .domain.models import (
     ImportItem,
@@ -30,8 +29,14 @@ from .domain.models import (
 )
 from .domain.reminders import DEFAULT_QUIET_DAYS
 from .domain.statuses import Status
-from .services import Tracker
-from .storage.files import write_text_files
+from .files import write_text_files
+from .services import Tracker, format_validation_error
+from .services.limits import (
+    DEFAULT_SEARCH_LIMIT,
+    DEFAULT_UPCOMING_DAYS,
+    MAX_IMPORT_ITEMS,
+    MAX_SEARCH_LIMIT,
+)
 
 INSTRUCTIONS = """\
 Tracks the user's job applications in a local database.
@@ -79,6 +84,9 @@ def _inline_schema(model: type[BaseModel]) -> dict[str, Any]:
 ImportItemArg = Annotated[dict[str, Any], WithJsonSchema(_inline_schema(ImportItem))]
 
 
+# Numbers quoted in tool descriptions, as {name} placeholders.
+_DOC_VALUES = {"max_import_items": MAX_IMPORT_ITEMS, "max_search_limit": MAX_SEARCH_LIMIT}
+
 # What to do about an error, in terms of this server's tools.
 _HINTS: tuple[tuple[type[TrackerError], str], ...] = (
     (InvalidTransitionError, "If the last change was a mistake, undo it with undo_status_change."),
@@ -122,7 +130,12 @@ def build_server(tracker: Tracker, *, export_dir: Path, notice: str | None = Non
     )
 
     def tool[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
-        """Register fn as an MCP tool with friendly error reporting."""
+        """Register fn as an MCP tool with friendly error reporting.
+
+        Limits in the description are filled in from the services' own constants.
+        """
+        if fn.__doc__:
+            fn.__doc__ = fn.__doc__.format_map(_DOC_VALUES)
         return server.tool()(_tool_errors(fn))
 
     @tool
@@ -155,7 +168,8 @@ def build_server(tracker: Tracker, *, export_dir: Path, notice: str | None = Non
     def add_applications(items: list[ImportItemArg]) -> dict[str, Any]:
         """Add many applications at once, for example when importing a pasted list.
 
-        Each item accepts the same fields as add_application; at most 500 items per call.
+        Each item accepts the same fields as add_application; at most {max_import_items}
+        items per call.
         One bad item or duplicate does not stop the others: the result lists what was created
         and what was skipped, with the reason (duplicate_of names the application already
         tracked; resend such an item with allow_duplicate to add it anyway). If anything
@@ -272,7 +286,7 @@ def build_server(tracker: Tracker, *, export_dir: Path, notice: str | None = Non
         )
 
     @tool
-    def upcoming_interviews(days: int = 7) -> list[dict[str, Any]]:
+    def upcoming_interviews(days: int = DEFAULT_UPCOMING_DAYS) -> list[dict[str, Any]]:
         """Scheduled interviews from today through the next N days, earliest first, with the
         company and role. days=0 means today only. Times are the user's local time."""
         return [_dump(i) for i in interviews.upcoming(days)]
@@ -283,9 +297,9 @@ def build_server(tracker: Tracker, *, export_dir: Path, notice: str | None = Non
         company: str | None = None,
         tag: str | None = None,
         posting_status: PostingStatus | None = None,
-        limit: int = 50,
+        limit: int = DEFAULT_SEARCH_LIMIT,
     ) -> list[dict[str, Any]]:
-        """List applications, newest first, at most `limit` (1-500).
+        """List applications, newest first, at most `limit` (1-{max_search_limit}).
 
         All filters are optional and combined with AND.
         """

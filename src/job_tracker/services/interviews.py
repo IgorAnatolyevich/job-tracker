@@ -20,11 +20,14 @@ from ..domain.models import (
 )
 from ..domain.statuses import TERMINAL_STATUSES, Status
 from .applications import ApplicationService
-from .context import ServiceContext
+from .context import ServiceContext, localized
 from .inputs import clean_text
-
-MAX_INTERVIEW_FIELD_LENGTH = 500
-MAX_INTERVIEW_MINUTES = 24 * 60
+from .limits import (
+    DEFAULT_UPCOMING_DAYS,
+    MAX_INTERVIEW_FIELD_LENGTH,
+    MAX_INTERVIEW_MINUTES,
+    MAX_UPCOMING_DAYS,
+)
 
 
 class InterviewWithApplication(BaseModel):
@@ -50,6 +53,11 @@ class InterviewService:
         self._storage = ctx.storage
         self._applications = applications
 
+    @property
+    def ctx(self) -> ServiceContext:
+        return self._ctx
+
+    @localized
     def schedule(
         self,
         app_id: int,
@@ -80,7 +88,7 @@ class InterviewService:
                     f"application {app_id} is {app.status.value}; a finished application gets "
                     "no new interviews"
                 )
-            interview = self._ctx.local(
+            interview = self._ctx.localize(
                 self._storage.add_interview(
                     app_id,
                     scheduled_at=self._ctx.aware(scheduled_at),
@@ -100,6 +108,7 @@ class InterviewService:
                 app = self._applications.plan_follow_up(app_id, follow_up)
             return ScheduledInterview(interview=interview, application=app)
 
+    @localized
     def update(
         self,
         interview_id: int,
@@ -145,12 +154,15 @@ class InterviewService:
                     "this interview has not started yet, so it cannot be completed; "
                     "reschedule it first if the date is wrong"
                 )
-            return self._ctx.local(self._storage.update_interview(interview_id, changes, now=now))
+            return self._ctx.localize(
+                self._storage.update_interview(interview_id, changes, now=now)
+            )
 
-    def upcoming(self, days: int = 7) -> list[InterviewWithApplication]:
+    @localized
+    def upcoming(self, days: int = DEFAULT_UPCOMING_DAYS) -> list[InterviewWithApplication]:
         """Scheduled meetings from the start of today through the next ``days`` days."""
-        if not 0 <= days <= 366:
-            raise InvalidInputError("days must be between 0 and 366")
+        if not 0 <= days <= MAX_UPCOMING_DAYS:
+            raise InvalidInputError(f"days must be between 0 and {MAX_UPCOMING_DAYS}")
         today = self._ctx.today()
         found = self._storage.interviews(
             start=self._ctx.start_of(today),
@@ -159,6 +171,21 @@ class InterviewService:
         )
         return self._with_applications(found)
 
+    @localized
+    def next_by_application(self) -> dict[int, Interview]:
+        """Each application's next scheduled meeting, counting one that is under way."""
+        now = self._ctx.now()
+        scheduled = self._storage.interviews(
+            start=now - timedelta(minutes=MAX_INTERVIEW_MINUTES),
+            outcomes=[InterviewOutcome.SCHEDULED],
+        )
+        upcoming: dict[int, Interview] = {}
+        for iv in scheduled:  # earliest first
+            if not interviews.has_ended(iv, now):
+                upcoming.setdefault(iv.application_id, self._ctx.localize(iv))
+        return upcoming
+
+    @localized
     def to_record(self) -> list[InterviewWithApplication]:
         """Meetings that are over but still marked scheduled."""
         now = self._ctx.now()
@@ -169,7 +196,7 @@ class InterviewService:
         apps = {app.id: app for app in self._storage.search(limit=None)}
         return [
             InterviewWithApplication(
-                interview=self._ctx.local(iv),
+                interview=self._ctx.localize(iv),
                 company=apps[iv.application_id].company,
                 role=apps[iv.application_id].role,
                 status=apps[iv.application_id].status,
