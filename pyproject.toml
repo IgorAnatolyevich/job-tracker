@@ -1,6 +1,6 @@
 [project]
 name = "job-tracker-mcp"
-version = "0.4.4"
+version = "0.4.5"
 description = "Track your job search by talking to your AI assistant: a local MCP server for job applications"
 readme = "README.md"
 license = "MIT"
