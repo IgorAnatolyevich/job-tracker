@@ -80,7 +80,7 @@ folder next to the database.
 
 Four layers, each depending only on the ones below it:
 
-    interfaces (server.py, web/, files.py) -> services/ -> storage/ -> domain/
+    interfaces (server/, web/, files.py) -> services/ -> storage/ -> domain/
 
 `tests/test_architecture.py` checks this from the imports of every module, and fails on a
 module nobody gave rules to, so a shortcut across layers fails the build. The rules live in
@@ -93,29 +93,44 @@ job_tracker/
   __main__.py        Startup, the composition root: reads the settings, wires storage,
                      services and the chosen interface.
   settings.py        JOB_TRACKER_DB, JOB_TRACKER_FOLLOW_UP_DAYS, default paths.
-  demo.py            The --demo search: fictional data in memory, dated relative to today.
-  server.py          MCP tools, a thin layer: arguments in, JSON out. Adds tool-specific
-                     hints ("undo it with undo_status_change") to the domain's errors.
-  web/               The --web dashboard: a local HTTP server over the services (reads, and
-                     status moves guarded against CSRF), and a static page (no inline
-                     script, text never parsed as HTML).
+  demo/              The --demo search: fictional data in memory, dated relative to today.
+    script.py          The search as data: applications and what happened to them.
+    loader.py          Replaying it through the services, the clock moved to each event.
+  server/            MCP, a thin layer: arguments in, JSON out.
+    app.py             Builds the server and registers every tool.
+    tools/             One class per service; each public method is a tool.
+    instructions.py    What the model is told, with statuses read from the domain.
+    errors.py          Domain errors with hints ("undo it with undo_status_change").
+    schema.py          JSON schema helpers for tool arguments.
+  web/               The --web dashboard.
+    server.py          HTTP transport: the page's files, requests, answers.
+    security.py        Who may read and write: loopback, Host, Origin, token, CSP.
+    api.py             The JSON API over the services, with no HTTP in it.
+    static/            The page; js/ holds one ES module per part (board, drag, charts...).
   files.py           Files written for the user, such as CSV exports.
   services/          Use cases: check a command against the rules, run it in one
                      transaction, store the result, return it in local time.
     applications.py    Adding, the status lifecycle and undo, notes, follow-up dates.
+    imports.py         A search under way: many applications at once, reply dates.
     interviews.py      Scheduling, recording outcomes, what is coming up.
     reminders.py       Follow-ups due, going quiet, mark_ghosted, the daily summary, the board.
     reports.py         Analytics and CSV export (text only; the interface saves the files).
     limits.py          Limits and defaults of the API, shared with the interfaces.
-    tracker.py         The four services wired together.
+    tracker.py         The services wired together.
     context.py         What they share: storage, clock, settings, local time.
     inputs.py          Checking and describing input.
   storage/           Persistence, no business rules: stores and finds what it is given.
-    repository.py      Queries over applications, notes, history, interviews.
+    store.py           Storage: the database and its repositories, one per table.
+    applications.py    Applications; a status change also writes the history.
+    history.py         The status history.
+    notes.py           Notes.
+    interviews.py      Interviews.
+    sql.py             Value conversions and WHERE clauses the repositories share.
     database.py        The connection, transactions, applying migrations.
     migrations.py      The schema as numbered migrations, frozen once shipped.
   domain/            The rules, as plain data in, data out. No SQLite, files or MCP.
-    statuses.py        Statuses, the groups the rules use, the transition table.
+    statuses.py        Statuses, the groups the rules use, the order of the process,
+                       the transition table.
     models.py          Pydantic models and input validation.
     applications.py    A new application with every default decided.
     reminders.py       Follow-up planning, quiet applications, how urgent the silence is.
@@ -125,9 +140,12 @@ job_tracker/
     urls.py            URL cleaning and job-board detection.
 ```
 
+The tests follow the same layers: `tests/domain`, `tests/storage`, `tests/services` and
+`tests/interfaces`, with `tests/test_architecture.py` over all of them.
+
 The services depend on each other in one direction: `reminders` → `interviews` →
-`applications`, and `reports` on none. `applications` owns an application's status and
-follow-up date; the others change them only through it.
+`applications` ← `imports`, and `reports` on none. `applications` owns an application's
+status and follow-up date; the others change them only through it.
 Decisions worth knowing:
 
 - **Injectable clock.** The services take a `clock` function, so tests never depend on real time.

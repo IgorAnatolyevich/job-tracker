@@ -19,6 +19,7 @@ from ..domain.statuses import (
     CLOSED_STATUSES,
     GHOSTABLE_STATUSES,
     OPEN_STATUSES,
+    PROCESS,
     WAITING_STATUSES,
     Status,
     allowed_moves,
@@ -112,9 +113,7 @@ class ReminderService:
         if within_days < 0:
             raise InvalidInputError("within_days must not be negative")
         horizon = self._ctx.today() + timedelta(days=within_days)
-        return self._storage.search(
-            statuses=sorted(OPEN_STATUSES), follow_up_on_or_before=horizon, limit=None
-        )
+        return self._storage.applications.follow_ups_until(horizon, statuses=sorted(OPEN_STATUSES))
 
     @localized
     def ghost_candidates(self, quiet_days: int = DEFAULT_QUIET_DAYS) -> list[QuietApplication]:
@@ -158,7 +157,9 @@ class ReminderService:
             follow_ups_due=self.follow_ups_due(),
             active=self._quiet(ACTIVE_STATUSES),
             going_quiet=self.ghost_candidates(quiet_days),
-            waiting_for_reply=len(self._storage.search(statuses=[Status.APPLIED], limit=None)),
+            waiting_for_reply=len(
+                self._storage.applications.search(statuses=[Status.APPLIED], limit=None)
+            ),
             quiet_days=quiet_days,
         )
 
@@ -167,40 +168,41 @@ class ReminderService:
         """Every application with its silence, the attention it needs and where it may go."""
         quiet_after = self._ctx.follow_up_days or DEFAULT_FOLLOW_UP_DAYS
         upcoming = self._interviews.next_by_application()
-        items = []
-        for q in self._quiet(frozenset(Status)):
-            status = q.application.status
-            booked = status not in CLOSED_STATUSES and q.application.id in upcoming
-            items.append(
-                BoardItem(
-                    application=q.application,
-                    last_activity=q.last_activity,
-                    quiet_days=q.quiet_days,
-                    waiting=status in WAITING_STATUSES and not booked,
-                    attention=reminders.attention(
-                        status,
-                        q.quiet_days,
-                        interview_booked=booked,
-                        quiet_after=quiet_after,
-                        stale_after=DEFAULT_QUIET_DAYS,
-                    ),
-                    next_interview=upcoming.get(q.application.id) if booked else None,
-                    moves=allowed_moves(status),
-                )
-            )
+        items = [self._board_item(q, upcoming, quiet_after) for q in self._quiet(frozenset(Status))]
         return Board(
-            columns=[s for s in Status if s not in CLOSED_STATUSES],
+            columns=list(PROCESS),
             closed=[s for s in Status if s in CLOSED_STATUSES],
             quiet_after=min(quiet_after, DEFAULT_QUIET_DAYS),
             stale_after=DEFAULT_QUIET_DAYS,
             items=items,
         )
 
+    def _board_item(
+        self, q: QuietApplication, upcoming: dict[int, Interview], quiet_after: int
+    ) -> BoardItem:
+        status = q.application.status
+        booked = status not in CLOSED_STATUSES and q.application.id in upcoming
+        return BoardItem(
+            application=q.application,
+            last_activity=q.last_activity,
+            quiet_days=q.quiet_days,
+            waiting=status in WAITING_STATUSES and not booked,
+            attention=reminders.attention(
+                status,
+                q.quiet_days,
+                interview_booked=booked,
+                quiet_after=quiet_after,
+                stale_after=DEFAULT_QUIET_DAYS,
+            ),
+            next_interview=upcoming.get(q.application.id) if booked else None,
+            moves=allowed_moves(status),
+        )
+
     def _quiet(self, statuses: frozenset[Status], min_days: int = 0) -> list[QuietApplication]:
         """Applications in the given statuses, by days since their last news, quietest first."""
         return reminders.quiet_applications(
-            self._storage.search(statuses=sorted(statuses), limit=None),
-            self._storage.all_history(),
+            self._storage.applications.search(statuses=sorted(statuses), limit=None),
+            self._storage.history.all(),
             now=self._ctx.now(),
             min_days=min_days,
         )

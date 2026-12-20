@@ -40,6 +40,8 @@ GHOSTABLE_STATUSES = frozenset({Status.APPLIED, Status.SCREENING, Status.INTERVI
 CLOSED_STATUSES = TERMINAL_STATUSES | {Status.GHOSTED}
 # Nothing to wait for: any follow-up date is dropped.
 NO_FOLLOW_UP_STATUSES = CLOSED_STATUSES
+# The steps of the process, in order; an application moves forward through them.
+PROCESS: tuple[Status, ...] = tuple(s for s in Status if s not in CLOSED_STATUSES)
 
 # The only status changes allowed: forward through the process, or out of it. A wrong change
 # is undone, never "fixed" by moving backwards, so that the history

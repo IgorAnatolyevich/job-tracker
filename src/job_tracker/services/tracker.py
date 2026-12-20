@@ -7,6 +7,7 @@ from ..domain.reminders import DEFAULT_FOLLOW_UP_DAYS
 from ..storage import Storage
 from .applications import ApplicationService
 from .context import Clock, ServiceContext, local_now
+from .imports import ImportService
 from .interviews import InterviewService
 from .reminders import ReminderService
 from .reports import ReportService
@@ -15,6 +16,7 @@ from .reports import ReportService
 @dataclass(frozen=True)
 class Tracker:
     applications: ApplicationService
+    imports: ImportService
     interviews: InterviewService
     reminders: ReminderService
     reports: ReportService
@@ -36,6 +38,7 @@ class Tracker:
         interviews = InterviewService(ctx, applications)
         return cls(
             applications=applications,
+            imports=ImportService(ctx, applications),
             interviews=interviews,
             reminders=ReminderService(ctx, applications, interviews),
             reports=ReportService(ctx),

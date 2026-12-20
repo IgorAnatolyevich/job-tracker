@@ -7,11 +7,12 @@ instead. The one place that reads the environment and wires everything together.
 import argparse
 from collections.abc import Sequence
 
+from .demo import DEMO_NOTICE, demo_tracker
 from .server import build_server
 from .services import Tracker
 from .settings import Settings
 from .storage import Storage
-from .web.app import DEFAULT_PORT
+from .web import DEFAULT_PORT, serve
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -55,29 +56,36 @@ def main(argv: Sequence[str] | None = None) -> None:
     if not args.web and (args.port is not None or args.no_browser or args.read_only):
         parser.error("--port, --no-browser and --read-only go with --web")
     settings = Settings.from_env()
-    if args.demo:
-        from .demo import demo_tracker
-
-        tracker = demo_tracker(follow_up_days=settings.follow_up_days)
-    else:
-        tracker = Tracker.create(Storage(settings.db_path), follow_up_days=settings.follow_up_days)
+    tracker = _tracker(settings, demo=args.demo)
     if args.web:
-        from .web import serve
-
-        port = DEFAULT_PORT if args.port is None else args.port
-        serve(
-            tracker,
-            port=port,
-            demo=args.demo,
-            read_only=args.read_only,
-            open_browser=not args.no_browser,
-        )
-    elif args.demo:
-        from .demo import DEMO_NOTICE
-
-        build_server(tracker, export_dir=settings.demo_export_dir, notice=DEMO_NOTICE).run("stdio")
+        _run_web(tracker, args)
     else:
-        build_server(tracker, export_dir=settings.export_dir).run("stdio")
+        _run_mcp(tracker, settings, demo=args.demo)
+
+
+def _tracker(settings: Settings, *, demo: bool) -> Tracker:
+    """The user's tracker, or with --demo a fictional one in memory."""
+    if demo:
+        return demo_tracker(follow_up_days=settings.follow_up_days)
+    return Tracker.create(Storage(settings.db_path), follow_up_days=settings.follow_up_days)
+
+
+def _run_web(tracker: Tracker, args: argparse.Namespace) -> None:
+    serve(
+        tracker,
+        port=DEFAULT_PORT if args.port is None else args.port,
+        demo=args.demo,
+        read_only=args.read_only,
+        open_browser=not args.no_browser,
+    )
+
+
+def _run_mcp(tracker: Tracker, settings: Settings, *, demo: bool) -> None:
+    if demo:
+        server = build_server(tracker, export_dir=settings.demo_export_dir, notice=DEMO_NOTICE)
+    else:
+        server = build_server(tracker, export_dir=settings.export_dir)
+    server.run("stdio")
 
 
 if __name__ == "__main__":

@@ -47,6 +47,25 @@ def _check_duration(minutes: int | None) -> None:
         raise InvalidInputError(f"duration_minutes must be between 1 and {MAX_INTERVIEW_MINUTES}")
 
 
+def _check_started(starts: datetime, now: datetime) -> None:
+    """A meeting can be recorded as completed only once it has started."""
+    if starts > now:
+        raise InvalidInputError(
+            "this interview has not started yet, so it cannot be completed; "
+            "reschedule it first if the date is wrong"
+        )
+
+
+def _cleaned_texts(**values: str | None) -> dict[str, str | None]:
+    """The free-text fields of a meeting, checked and trimmed; notes may be longer."""
+    return {
+        name: clean_text(
+            value, name, MAX_NOTE_LENGTH if name == "notes" else MAX_INTERVIEW_FIELD_LENGTH
+        )
+        for name, value in values.items()
+    }
+
+
 class InterviewService:
     def __init__(self, ctx: ServiceContext, applications: ApplicationService) -> None:
         self._ctx = ctx
@@ -76,37 +95,36 @@ class InterviewService:
         is the company's, so an automatic follow-up is planned for some days after it.
         """
         _check_duration(duration_minutes)
-        fields = {
-            "with_whom": clean_text(with_whom, "with_whom", MAX_INTERVIEW_FIELD_LENGTH),
-            "location": clean_text(location, "location", MAX_INTERVIEW_FIELD_LENGTH),
-            "notes": clean_text(notes, "notes", MAX_NOTE_LENGTH),
-        }
+        texts = _cleaned_texts(with_whom=with_whom, location=location, notes=notes)
         with self._storage.atomic():
-            app = self._storage.get(app_id)
+            app = self._storage.applications.get(app_id)
             if app.status in TERMINAL_STATUSES:
                 raise NotAllowedError(
                     f"application {app_id} is {app.status.value}; a finished application gets "
                     "no new interviews"
                 )
-            interview = self._ctx.localize(
-                self._storage.add_interview(
-                    app_id,
-                    scheduled_at=self._ctx.aware(scheduled_at),
-                    kind=kind,
-                    duration_minutes=duration_minutes,
-                    now=self._ctx.now(),
-                    **fields,
-                )
+            interview = self._storage.interviews.add(
+                app_id,
+                scheduled_at=self._ctx.aware(scheduled_at),
+                kind=kind,
+                duration_minutes=duration_minutes,
+                now=self._ctx.now(),
+                **texts,
             )
-            target = interviews.status_after_scheduling(app.status, kind)
-            if target is not None:
-                app = self._applications.change_status(app_id, target)
-            follow_up = interviews.follow_up_after_interview(
-                app, interview, days=self._ctx.follow_up_days
-            )
-            if follow_up is not None:
-                app = self._applications.plan_follow_up(app_id, follow_up)
+            app = self._move_on_after(app, self._ctx.localize(interview))
             return ScheduledInterview(interview=interview, application=app)
+
+    def _move_on_after(self, app: Application, interview: Interview) -> Application:
+        """Move the application as far as the meeting proves, and plan a follow-up after it."""
+        target = interviews.status_after_scheduling(app.status, interview.kind)
+        if target is not None:
+            app = self._applications.change_status(app.id, target)
+        follow_up = interviews.follow_up_after_interview(
+            app, interview, days=self._ctx.follow_up_days
+        )
+        if follow_up is not None:
+            app = self._applications.plan_follow_up(app.id, follow_up)
+        return app
 
     @localized
     def update(
@@ -126,37 +144,26 @@ class InterviewService:
         Only the fields given change. A meeting can be marked completed once it has started.
         """
         _check_duration(duration_minutes)
-        changes: dict[str, object] = {}
-        if scheduled_at is not None:
-            changes["scheduled_at"] = self._ctx.aware(scheduled_at)
-        if kind is not None:
-            changes["kind"] = kind
-        if duration_minutes is not None:
-            changes["duration_minutes"] = duration_minutes
-        for name, value, limit in (
-            ("with_whom", with_whom, MAX_INTERVIEW_FIELD_LENGTH),
-            ("location", location, MAX_INTERVIEW_FIELD_LENGTH),
-            ("notes", notes, MAX_NOTE_LENGTH),
-        ):
-            if value is not None:
-                changes[name] = clean_text(value, name, limit)
-        if outcome is not None:
-            changes["outcome"] = outcome
+        starts = self._ctx.aware(scheduled_at) if scheduled_at is not None else None
+        fields: dict[str, object] = {
+            "scheduled_at": starts,
+            "kind": kind,
+            "duration_minutes": duration_minutes,
+            "outcome": outcome,
+        }
+        texts = {"with_whom": with_whom, "location": location, "notes": notes}
+        # A blank text is a change too: it clears the field.
+        changes = {name: value for name, value in fields.items() if value is not None} | dict(
+            _cleaned_texts(**{name: text for name, text in texts.items() if text is not None})
+        )
         if not changes:
             raise InvalidInputError("nothing to change: give at least one field")
         with self._storage.atomic():
-            current = self._storage.get_interview(interview_id)
-            starts = changes.get("scheduled_at", current.scheduled_at)
             now = self._ctx.now()
-            started = not isinstance(starts, datetime) or starts <= now
-            if outcome is InterviewOutcome.COMPLETED and not started:
-                raise InvalidInputError(
-                    "this interview has not started yet, so it cannot be completed; "
-                    "reschedule it first if the date is wrong"
-                )
-            return self._ctx.localize(
-                self._storage.update_interview(interview_id, changes, now=now)
-            )
+            if outcome is InterviewOutcome.COMPLETED:
+                current = self._storage.interviews.get(interview_id)
+                _check_started(starts or current.scheduled_at, now)
+            return self._storage.interviews.update(interview_id, changes, now=now)
 
     @localized
     def upcoming(self, days: int = DEFAULT_UPCOMING_DAYS) -> list[InterviewWithApplication]:
@@ -164,7 +171,7 @@ class InterviewService:
         if not 0 <= days <= MAX_UPCOMING_DAYS:
             raise InvalidInputError(f"days must be between 0 and {MAX_UPCOMING_DAYS}")
         today = self._ctx.today()
-        found = self._storage.interviews(
+        found = self._storage.interviews.find(
             start=self._ctx.start_of(today),
             end=self._ctx.start_of(today + timedelta(days=days + 1)),
             outcomes=[InterviewOutcome.SCHEDULED],
@@ -175,7 +182,7 @@ class InterviewService:
     def next_by_application(self) -> dict[int, Interview]:
         """Each application's next scheduled meeting, counting one that is under way."""
         now = self._ctx.now()
-        scheduled = self._storage.interviews(
+        scheduled = self._storage.interviews.find(
             start=now - timedelta(minutes=MAX_INTERVIEW_MINUTES),
             outcomes=[InterviewOutcome.SCHEDULED],
         )
@@ -189,11 +196,11 @@ class InterviewService:
     def to_record(self) -> list[InterviewWithApplication]:
         """Meetings that are over but still marked scheduled."""
         now = self._ctx.now()
-        scheduled = self._storage.interviews(end=now, outcomes=[InterviewOutcome.SCHEDULED])
+        scheduled = self._storage.interviews.find(end=now, outcomes=[InterviewOutcome.SCHEDULED])
         return self._with_applications(interviews.needing_outcome(scheduled, now))
 
     def _with_applications(self, found: Sequence[Interview]) -> list[InterviewWithApplication]:
-        apps = {app.id: app for app in self._storage.search(limit=None)}
+        apps = {app.id: app for app in self._storage.applications.search(limit=None)}
         return [
             InterviewWithApplication(
                 interview=self._ctx.localize(iv),

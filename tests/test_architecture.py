@@ -1,6 +1,6 @@
 """The layers only depend downwards, checked from the source.
 
-    interfaces: server.py (MCP), web/ (dashboard), files.py (files for the user)
+    interfaces: server/ (MCP), web/ (dashboard), files.py (files for the user)
         -> services/ -> storage/ -> domain/
 
 ``__main__`` is the composition root and may import anything; ``demo`` seeds data through
@@ -33,7 +33,7 @@ FORBIDDEN: dict[str, tuple[str, ...]] = {
     "services": (*_INTERFACES, *_STARTUP, "mcp", "sqlite3", "os"),
     # The interfaces reach the data only through the services.
     "web": ("job_tracker.storage", "job_tracker.server", *_STARTUP, "mcp", "sqlite3"),
-    "server.py": ("job_tracker.storage", "job_tracker.web", *_STARTUP, "sqlite3"),
+    "server": ("job_tracker.storage", "job_tracker.web", *_STARTUP, "sqlite3"),
     "files.py": ("job_tracker", "mcp", "sqlite3"),
     "settings.py": (
         "job_tracker.storage",
@@ -43,7 +43,7 @@ FORBIDDEN: dict[str, tuple[str, ...]] = {
         "mcp",
         "sqlite3",
     ),
-    "demo.py": (*_INTERFACES, "job_tracker.settings", "mcp", "sqlite3"),
+    "demo": (*_INTERFACES, "job_tracker.settings", "mcp", "sqlite3"),
 }
 # May import anything: it wires the parts together.
 COMPOSITION_ROOT = {"__main__.py", "__init__.py"}

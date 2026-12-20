@@ -151,6 +151,7 @@ section { margin-top: 28px; }
 }
 .dropzone.no-drop { opacity: 0.35; }
 .legend .hint { font-style: italic; }
+figure .legend { margin-bottom: 8px; }
 .toast {
   position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 40;
   display: flex; gap: 14px; align-items: center; max-width: min(560px, calc(100% - 32px));
@@ -215,6 +216,7 @@ section { margin-top: 28px; }
 }
 .drawer h2 { font-size: 20px; margin: 0 40px 2px 0; }
 .drawer .role { color: var(--ink-2); }
+.drawer h3 { margin: 0 0 10px; }
 .facts { display: grid; grid-template-columns: 120px 1fr; gap: 6px 12px; margin: 18px 0; font-size: 13px; }
 .facts dt { color: var(--ink-2); }
 .facts dd { margin: 0; overflow-wrap: anywhere; }

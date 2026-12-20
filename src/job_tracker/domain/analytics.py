@@ -13,7 +13,7 @@ happened. Two consequences:
 """
 
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import date, datetime, timedelta, tzinfo
 from enum import StrEnum
 from itertools import pairwise
@@ -25,6 +25,8 @@ from .models import Application, Interview, InterviewOutcome, StatusChange
 from .statuses import INTERVIEW_STATUSES, RESPONDED_STATUSES, Status
 
 NO_SOURCE = "none"
+# The stage of a rejection imported as already rejected.
+UNKNOWN_STAGE = "unknown"
 
 
 class Period(StrEnum):
@@ -95,10 +97,13 @@ def _durations(days: Iterable[int]) -> DurationStats:
     )
 
 
-def _period_start(day: date, period: Period) -> date:
-    if period == Period.MONTH:
-        return day.replace(day=1)
-    return day - timedelta(days=day.weekday())
+def _period_key(app: Application, period: Period) -> str:
+    """The first day of the week (from Monday) or month the application was sent."""
+    day = app.applied_on
+    if day is None:
+        raise ValueError(f"application {app.id} was not sent")
+    start = day.replace(day=1) if period is Period.MONTH else day - timedelta(days=day.weekday())
+    return start.isoformat()
 
 
 class _Calculator:
@@ -112,9 +117,6 @@ class _Calculator:
         self._reached = {
             app.id: {h.to_status for h in self._history[app.id]} | {app.status} for app in apps
         }
-
-    def history(self, app_id: int) -> list[StatusChange]:
-        return self._history[app_id]
 
     def local_date(self, moment: datetime) -> date:
         return moment.astimezone(self._tz).date()
@@ -135,21 +137,24 @@ class _Calculator:
         stats = [self.group(key, members) for key, members in buckets.items()]
         return sorted(stats, key=lambda g: (-g.applied, g.key))
 
-    def first_response_days(self, app_id: int, applied_on: date) -> int | None:
-        for change in self._history[app_id]:
+    def first_response_days(self, app: Application) -> int | None:
+        """Days from sending to the first reply recorded while tracking."""
+        if app.applied_on is None:
+            return None
+        for change in self._history[app.id]:
             if change.from_status is None:
                 continue  # recorded on creation: we do not know when the reply came
             if change.to_status in RESPONDED_STATUSES:
-                days = (self.local_date(change.changed_at) - applied_on).days
+                days = (self.local_date(change.changed_at) - app.applied_on).days
                 return days if days >= 0 else None
         return None
 
-    def stage_days(self, app_id: int, applied_on: date) -> Iterable[tuple[Status, int]]:
-        changes = self._history[app_id]
-        for current, following in pairwise(changes):
+    def stage_days(self, app: Application) -> Iterable[tuple[Status, int]]:
+        """(status, days spent in it) for each status the application has left."""
+        for current, following in pairwise(self._history[app.id]):
             status = current.to_status
-            if status is Status.APPLIED:
-                start = applied_on
+            if status is Status.APPLIED and app.applied_on is not None:
+                start = app.applied_on
             elif current.from_status is None:
                 continue  # imported straight into this status: start unknown
             else:
@@ -157,6 +162,75 @@ class _Calculator:
             days = (self.local_date(following.changed_at) - start).days
             if days >= 0:
                 yield status, days
+
+    def days_in_stage(self, apps: Iterable[Application]) -> dict[str, DurationStats]:
+        by_status: dict[str, list[int]] = defaultdict(list)
+        for app in apps:
+            for status, days in self.stage_days(app):
+                by_status[status.value].append(days)
+        return {status: _durations(days) for status, days in by_status.items()}
+
+    def rejections_by_stage(self, apps: Iterable[Application]) -> dict[str, int]:
+        """Rejections by the status they came in; "unknown" if imported already rejected."""
+        stages: dict[str, int] = defaultdict(int)
+        for app in apps:
+            for change in self._history[app.id]:
+                if change.to_status is Status.REJECTED:
+                    stages[change.from_status.value if change.from_status else UNKNOWN_STAGE] += 1
+        return dict(sorted(stages.items()))
+
+
+def _sent_between(
+    apps: Iterable[Application], start: date | None, end: date | None
+) -> list[Application]:
+    """Sent applications, optionally only those sent within [start, end]."""
+    return [
+        app
+        for app in apps
+        if app.applied_on is not None
+        and (start is None or app.applied_on >= start)
+        and (end is None or app.applied_on <= end)
+    ]
+
+
+def _buckets(
+    apps: Iterable[Application], keys: Callable[[Application], Iterable[str]]
+) -> dict[str, list[Application]]:
+    """Applications grouped under each key they have (an application may have several)."""
+    buckets: dict[str, list[Application]] = defaultdict(list)
+    for app in apps:
+        for key in keys(app):
+            buckets[key].append(app)
+    return buckets
+
+
+def _by_status(apps: Sequence[Application]) -> dict[str, int]:
+    return {
+        status.value: count
+        for status in Status
+        if (count := sum(1 for app in apps if app.status is status))
+    }
+
+
+def _waiting_days(apps: Iterable[Application], today: date) -> list[int]:
+    """Days since sending, for applications still waiting for any reply."""
+    return [
+        (today - app.applied_on).days
+        for app in apps
+        if app.status is Status.APPLIED and app.applied_on is not None
+    ]
+
+
+def _interviews_held(
+    apps: Iterable[Application], interviews: Iterable[Interview]
+) -> dict[str, int]:
+    """Completed interviews of these applications, by kind."""
+    ids = {app.id for app in apps}
+    held: dict[str, int] = defaultdict(int)
+    for interview in interviews:
+        if interview.application_id in ids and interview.outcome is InterviewOutcome.COMPLETED:
+            held[interview.kind.value] += 1
+    return dict(sorted(held.items()))
 
 
 def build_analytics(
@@ -170,67 +244,23 @@ def build_analytics(
     applied_to: date | None = None,
     interviews: Sequence[Interview] = (),
 ) -> Analytics:
-    sent = [
-        app
-        for app in apps
-        if app.applied_on is not None
-        and (applied_from is None or app.applied_on >= applied_from)
-        and (applied_to is None or app.applied_on <= applied_to)
-    ]
+    sent = _sent_between(apps, applied_from, applied_to)
     calc = _Calculator(sent, history, tz)
-
-    by_source: dict[str, list[Application]] = defaultdict(list)
-    by_tag: dict[str, list[Application]] = defaultdict(list)
-    by_period: dict[str, list[Application]] = defaultdict(list)
-    stage_days: dict[str, list[int]] = defaultdict(list)
-    first_response: list[int] = []
-    waiting: list[int] = []
-    rejections: dict[str, int] = defaultdict(int)
-
-    for app in sent:
-        applied_on = app.applied_on
-        if applied_on is None:  # never true after the filter above; narrows the type
-            continue
-        by_source[app.source or NO_SOURCE].append(app)
-        for tag in app.tags:
-            by_tag[tag].append(app)
-        by_period[_period_start(applied_on, period).isoformat()].append(app)
-
-        days = calc.first_response_days(app.id, applied_on)
-        if days is not None:
-            first_response.append(days)
-        for status, spent in calc.stage_days(app.id, applied_on):
-            stage_days[status.value].append(spent)
-        if app.status is Status.APPLIED:
-            waiting.append((today - applied_on).days)
-        for change in calc.history(app.id):
-            if change.to_status is Status.REJECTED:
-                stage = change.from_status.value if change.from_status else "unknown"
-                rejections[stage] += 1
-
-    sent_ids = {app.id for app in sent}
-    held: dict[str, int] = defaultdict(int)
-    for interview in interviews:
-        if interview.application_id in sent_ids and interview.outcome is InterviewOutcome.COMPLETED:
-            held[interview.kind.value] += 1
-
+    by_period = _buckets(sent, lambda app: [_period_key(app, period)])
+    first_replies = (calc.first_response_days(app) for app in sent)
     return Analytics(
         applied_from=applied_from,
         applied_to=applied_to,
         period=period,
         total=calc.group("total", sent),
-        by_status={
-            status.value: count
-            for status in Status
-            if (count := sum(1 for app in sent if app.status is status))
-        },
+        by_status=_by_status(sent),
         wishlist=sum(1 for app in apps if app.status is Status.WISHLIST),
-        by_source=calc.groups(by_source),
-        by_tag=calc.groups(by_tag),
+        by_source=calc.groups(_buckets(sent, lambda app: [app.source or NO_SOURCE])),
+        by_tag=calc.groups(_buckets(sent, lambda app: app.tags)),
         by_period=[calc.group(key, by_period[key]) for key in sorted(by_period)],
-        first_response_days=_durations(first_response),
-        days_in_stage={status: _durations(days) for status, days in stage_days.items()},
-        awaiting_reply=_durations(waiting),
-        rejections_by_stage=dict(sorted(rejections.items())),
-        interviews_held=dict(sorted(held.items())),
+        first_response_days=_durations(days for days in first_replies if days is not None),
+        days_in_stage=calc.days_in_stage(sent),
+        awaiting_reply=_durations(_waiting_days(sent, today)),
+        rejections_by_stage=calc.rejections_by_stage(sent),
+        interviews_held=_interviews_held(sent, interviews),
     )

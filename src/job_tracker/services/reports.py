@@ -39,21 +39,21 @@ class ReportService:
             raise InvalidInputError("period must be 'week' or 'month'") from None
         now = self._ctx.now()
         return build_analytics(
-            self._storage.search(limit=None),
-            self._storage.all_history(),
+            self._storage.applications.search(limit=None),
+            self._storage.history.all(),
             today=now.date(),
             tz=now.tzinfo,
             period=period,
             applied_from=applied_from,
             applied_to=applied_to,
-            interviews=self._storage.interviews(),
+            interviews=self._storage.interviews.find(),
         )
 
     @localized
     def export_csv(self) -> CsvExport:
         """Every application and interview as CSV text; saving it is the caller's job."""
-        apps = sorted(self._storage.search(limit=None), key=lambda a: a.id)
-        meetings = [self._ctx.localize(iv) for iv in self._storage.interviews()]
+        apps = sorted(self._storage.applications.search(limit=None), key=lambda a: a.id)
+        meetings = [self._ctx.localize(iv) for iv in self._storage.interviews.find()]
         day = self._ctx.today().isoformat()
         return CsvExport(
             files={

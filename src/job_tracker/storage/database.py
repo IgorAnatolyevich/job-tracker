@@ -117,27 +117,27 @@ class Database:
                     f"({latest}); upgrade job-tracker"
                 )
             for version in range(current + 1, latest + 1):
-                # The schema change and the version bump commit together or not at all.
-                migration = steps[version - 1]
-                try:
-                    if isinstance(migration, str):
-                        # executescript commits any open transaction, so the script carries
-                        # its own BEGIN and COMMIT.
-                        self.conn.executescript(
-                            f"BEGIN IMMEDIATE;\n{migration}\n"
-                            f"PRAGMA user_version = {version};\nCOMMIT;"
-                        )
-                    else:
-                        self.conn.execute("BEGIN IMMEDIATE")
-                        if self._user_version() >= version:
-                            self.conn.execute("ROLLBACK")
-                            continue  # another process applied it while we waited
-                        migration(self.conn)
-                        self.conn.execute(f"PRAGMA user_version = {version}")
-                        self.conn.execute("COMMIT")
-                except sqlite3.Error:
-                    if self.conn.in_transaction:
-                        self.conn.execute("ROLLBACK")
-                    if self._user_version() >= version:
-                        continue  # another process applied this migration first
-                    raise
+                self._apply(version, steps[version - 1])
+
+    def _apply(self, version: int, migration: migrations.Migration) -> None:
+        """Run one migration; the change and the version bump commit together or not at all."""
+        try:
+            if isinstance(migration, str):
+                # executescript commits any open transaction, so the script carries its own
+                # BEGIN and COMMIT.
+                self.conn.executescript(
+                    f"BEGIN IMMEDIATE;\n{migration}\nPRAGMA user_version = {version};\nCOMMIT;"
+                )
+                return
+            self.conn.execute("BEGIN IMMEDIATE")
+            if self._user_version() >= version:
+                self.conn.execute("ROLLBACK")
+                return  # another process applied it while we waited
+            migration(self.conn)
+            self.conn.execute(f"PRAGMA user_version = {version}")
+            self.conn.execute("COMMIT")
+        except sqlite3.Error:
+            if self.conn.in_transaction:
+                self.conn.execute("ROLLBACK")
+            if self._user_version() < version:
+                raise  # not applied by another process meanwhile: a real failure

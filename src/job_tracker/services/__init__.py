@@ -1,6 +1,6 @@
 """Use cases: check a command against the domain rules, run it in one transaction, store it.
 
-    reminders ──> interviews ──> applications
+    reminders ──> interviews ──> applications <── imports
     reports (reads only)
 
 ``applications`` owns an application's status and follow-up date; the others change them
