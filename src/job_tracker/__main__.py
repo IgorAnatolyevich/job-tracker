@@ -1,7 +1,7 @@
 """Start the tracker: ``job-tracker-mcp`` (or ``python -m job_tracker``).
 
-By default an MCP server on stdio, for an AI assistant; ``--web`` serves the read-only
-dashboard instead. The one place that reads the environment and wires everything together.
+By default an MCP server on stdio, for an AI assistant; ``--web`` serves the dashboard
+instead. The one place that reads the environment and wires everything together.
 """
 
 import argparse
@@ -29,7 +29,12 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--web",
         action="store_true",
-        help="open a read-only dashboard in the browser instead of running the MCP server",
+        help="open the dashboard in the browser instead of running the MCP server",
+    )
+    parser.add_argument(
+        "--read-only",
+        action="store_true",
+        help="dashboard: show only, no moving applications between statuses",
     )
     parser.add_argument(
         "--port", type=int, default=None, help="dashboard port (default 8765, or a free one)"
@@ -43,8 +48,8 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> None:
     parser = _parser()
     args = parser.parse_args(argv)
-    if not args.web and (args.port is not None or args.no_browser):
-        parser.error("--port and --no-browser go with --web")
+    if not args.web and (args.port is not None or args.no_browser or args.read_only):
+        parser.error("--port, --no-browser and --read-only go with --web")
     settings = Settings.from_env()
     if args.demo:
         from .demo import demo_tracker
@@ -57,7 +62,13 @@ def main(argv: Sequence[str] | None = None) -> None:
         from .web.app import DEFAULT_PORT
 
         port = DEFAULT_PORT if args.port is None else args.port
-        serve(tracker, port=port, demo=args.demo, open_browser=not args.no_browser)
+        serve(
+            tracker,
+            port=port,
+            demo=args.demo,
+            read_only=args.read_only,
+            open_browser=not args.no_browser,
+        )
     elif args.demo:
         from .demo import DEMO_NOTICE
 

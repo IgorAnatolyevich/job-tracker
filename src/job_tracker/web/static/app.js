@@ -25,6 +25,9 @@ const SVG = "http://www.w3.org/2000/svg";
 
 const $ = (id) => document.getElementById(id);
 
+// Set from /api/dashboard: the write token, the allowed moves, and whether writes are off.
+const state = { token: null, readOnly: true, transitions: {}, apps: new Map() };
+
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(props)) {
@@ -167,13 +170,120 @@ function card(item, today) {
     meta.push(el("span", { text: `${label(app.status)} ${fmtDay(item.last_activity)}` }));
   }
   for (const tag of app.tags) meta.push(el("span", { class: "tag", text: tag }));
-  return el("button", { class: `app ${level}`, type: "button", onclick: () => openApp(app.id) },
-    el("div", { class: "company", text: app.company }),
-    el("div", { class: "role", text: app.role }),
-    el("div", { class: "meta" }, meta));
+  const movable = !state.readOnly && (state.transitions[app.status] || []).length > 0;
+  // A div acting as a button: Firefox does not drag <button> elements.
+  return el("div", {
+    class: `app ${level}`, role: "button", tabindex: "0", draggable: movable ? "true" : null,
+    "data-id": app.id, onclick: () => openApp(app.id),
+    onkeydown: (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openApp(app.id); }
+    },
+    ondragstart: (e) => startDrag(e, app), ondragend: endDrag,
+  },
+  el("div", { class: "company", text: app.company }),
+  el("div", { class: "role", text: app.role }),
+  el("div", { class: "meta" }, meta));
+}
+
+// -- moving between statuses --------------------------------------------------------------
+
+let dragged = null;
+
+function startDrag(event, app) {
+  dragged = app;
+  event.dataTransfer.effectAllowed = "move";
+  event.dataTransfer.setData("text/plain", String(app.id));
+  const allowed = new Set(state.transitions[app.status] || []);
+  for (const zone of document.querySelectorAll("[data-status]")) {
+    zone.classList.toggle("can-drop", allowed.has(zone.dataset.status));
+    zone.classList.toggle("no-drop", !allowed.has(zone.dataset.status) && zone.dataset.status !== app.status);
+  }
+  document.body.classList.add("dragging");
+  hideTip();
+}
+
+function endDrag() {
+  dragged = null;
+  document.body.classList.remove("dragging");
+  for (const zone of document.querySelectorAll("[data-status]")) {
+    zone.classList.remove("can-drop", "no-drop", "over");
+  }
+}
+
+function dropZone(node, status) {
+  node.dataset.status = status;
+  node.addEventListener("dragover", (e) => {
+    if (dragged && node.classList.contains("can-drop")) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      node.classList.add("over");
+    }
+  });
+  node.addEventListener("dragleave", (e) => {
+    if (!node.contains(e.relatedTarget)) node.classList.remove("over");
+  });
+  node.addEventListener("drop", (e) => {
+    e.preventDefault();
+    const app = dragged;
+    endDrag();
+    if (app && app.status !== status) moveTo(app, status);
+  });
+  return node;
+}
+
+async function post(path, body = {}) {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Tracker-Token": state.token || "" },
+    body: JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `Server answered ${response.status}`);
+  return data;
+}
+
+async function moveTo(app, status) {
+  try {
+    await post(`/api/applications/${app.id}/status`, { status });
+    await load();
+    toast(`${app.company}: ${label(app.status)} → ${label(status)}`, "Undo", () => undo(app));
+    return true;
+  } catch (err) {
+    toast(`Could not move ${app.company}: ${err.message}`);
+    return false;
+  }
+}
+
+async function undo(app) {
+  try {
+    const result = await post(`/api/applications/${app.id}/undo`);
+    await load();
+    toast(`${app.company} is back in ${label(result.application.status)}`);
+    return true;
+  } catch (err) {
+    toast(`Could not undo: ${err.message}`);
+    return false;
+  }
+}
+
+let toastTimer = 0;
+function toast(message, action, onAction) {
+  const box = $("toast");
+  const parts = [el("span", { text: message })];
+  if (action) {
+    parts.push(el("button", { type: "button", text: action, onclick: () => {
+      box.hidden = true;
+      onAction();
+    } }));
+  }
+  box.replaceChildren(...parts);
+  box.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { box.hidden = true; }, action ? 10000 : 6000);
 }
 
 function renderBoard(board, today) {
+  state.apps = new Map(board.items.map((i) => [i.application.id, i.application]));
   const byStatus = Object.fromEntries([...OPEN, ...CLOSED].map((s) => [s, []]));
   for (const item of board.items) byStatus[item.application.status]?.push(item);
   // Quietest first in the waiting columns; the wishlist and offers by name.
@@ -182,10 +292,12 @@ function renderBoard(board, today) {
   }
   $("board").replaceChildren(
     ...OPEN.map((s) =>
-      el("div", { class: "column" },
+      dropZone(el("div", { class: "column" },
         el("h3", {}, label(s), el("span", { class: "count", text: byStatus[s].length })),
-        byStatus[s].map((item) => card(item, today))))
+        byStatus[s].map((item) => card(item, today))), s))
   );
+  $("dropzones").replaceChildren(...CLOSED.map((s) =>
+    dropZone(el("div", { class: "dropzone" }, el("span", { text: `Move to ${label(s)}` })), s)));
   const closed = CLOSED.flatMap((s) => byStatus[s])
     .sort((a, b) => b.last_activity.localeCompare(a.last_activity));
   const counts = CLOSED.filter((s) => byStatus[s].length)
@@ -375,16 +487,36 @@ async function openApp(id) {
     el("h2", { text: app.company }),
     el("p", { class: "role", text: app.role }),
     el("dl", { class: "facts" }, facts.flatMap(([k, v]) => [el("dt", { text: k }), el("dd", {}, v)])),
+    moveControls(app, d.history),
     el("h3", { text: "History" }),
     el("ul", { class: "timeline" }, events.map((e) =>
       el("li", { class: `ev-${e.kind}` },
         el("div", { class: "when", text: fmtDateTime(e.at) }),
         el("div", { class: "text", text: e.text })))),
   );
-  drawer.querySelector("h3").style.margin = "0 0 10px";
+  for (const h of drawer.querySelectorAll("h3")) h.style.margin = "0 0 10px";
   drawer.hidden = false;
   backdrop.hidden = false;
   $("close").focus();
+}
+
+function moveControls(app, history) {
+  if (state.readOnly) return null;
+  const targets = OPEN.concat(CLOSED).filter((s) => (state.transitions[app.status] || []).includes(s));
+  const last = history[history.length - 1];
+  const reopen = async (ok) => { if (await ok) openApp(app.id); };
+  const buttons = targets.map((s) =>
+    el("button", { type: "button", class: "pill", text: label(s), onclick: () => reopen(moveTo(app, s)) }));
+  const undoButton = last && last.from_status
+    ? el("button", { type: "button", class: "pill ghost",
+      text: `Undo ${label(last.from_status)} → ${label(last.to_status)}`,
+      onclick: () => reopen(undo(app)) })
+    : null;
+  if (!buttons.length && !undoButton) return null;
+  return el("div", { class: "moves" },
+    el("h3", { text: "Move to" }),
+    el("div", { class: "pills" }, buttons.length ? buttons : el("span", { class: "muted", text: "Final status" })),
+    undoButton ? el("div", { class: "pills" }, undoButton) : null);
 }
 
 function closeDrawer() {
@@ -411,7 +543,11 @@ async function load() {
     if (!response.ok) throw new Error(`Server answered ${response.status}`);
     const data = await response.json();
     const { summary, board, analytics } = data;
+    state.token = data.token;
+    state.readOnly = data.read_only;
+    state.transitions = data.transitions;
     $("demo").hidden = !data.demo;
+    $("drag-hint").hidden = data.read_only;
     $("today").textContent = parseDay(summary.today).toLocaleDateString("en-GB",
       { weekday: "long", day: "numeric", month: "long", year: "numeric" });
     renderKpis(analytics, summary);
@@ -432,5 +568,5 @@ async function load() {
 
 load();
 // Changes made by talking to the assistant show up without reloading.
-setInterval(() => { if (!document.hidden) load(); }, 30000);
+setInterval(() => { if (!document.hidden && !dragged) load(); }, 30000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });

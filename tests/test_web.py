@@ -1,4 +1,4 @@
-"""The dashboard server: read only, local only, and safe with stored text."""
+"""The dashboard server: local only, writes only from its own page, safe with stored text."""
 
 import http.client
 import json
@@ -27,13 +27,21 @@ def server(storage: Storage, clock: FakeClock) -> Iterator[DashboardServer]:
 
 
 def request(
-    srv: DashboardServer, path: str, *, method: str = "GET", host: str | None = None
+    srv: DashboardServer,
+    path: str,
+    *,
+    method: str = "GET",
+    host: str | None = None,
+    headers: dict[str, str] | None = None,
+    payload: bytes = b"",
 ) -> http.client.HTTPResponse:
     conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=10)
-    conn.putrequest(method, path, skip_host=True)
+    conn.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
     conn.putheader("Host", f"127.0.0.1:{srv.port}" if host is None else host)
-    conn.putheader("Content-Length", "0")
-    conn.endheaders()
+    for name, value in (headers or {}).items():
+        conn.putheader(name, value)
+    conn.putheader("Content-Length", str(len(payload)))
+    conn.endheaders(payload)
     response = conn.getresponse()
     response.read_body = response.read()  # type: ignore[attr-defined]
     conn.close()
@@ -94,11 +102,145 @@ def test_application_details_and_unknown_ids(server: DashboardServer) -> None:
     assert request(server, "/../pyproject.toml").status == 404
 
 
-@pytest.mark.parametrize("method", ["POST", "PUT", "DELETE", "PATCH"])
-def test_nothing_can_be_changed(server: DashboardServer, method: str) -> None:
+@pytest.mark.parametrize("method", ["PUT", "DELETE", "PATCH", "OPTIONS"])
+def test_other_methods_are_refused(server: DashboardServer, method: str) -> None:
     response = request(server, "/api/dashboard", method=method)
     assert response.status == 405
-    assert response.getheader("Allow") == "GET, HEAD"
+    assert response.getheader("Allow") == "GET, HEAD, POST"
+    assert response.getheader("Access-Control-Allow-Origin") is None
+
+
+# -- moving applications -------------------------------------------------------------------
+
+
+def app_id(srv: DashboardServer, company: str) -> int:
+    items = json.loads(body(request(srv, "/api/dashboard")))["board"]["items"]
+    return next(i["application"]["id"] for i in items if i["application"]["company"] == company)
+
+
+def move(
+    srv: DashboardServer,
+    path: str,
+    data: object = None,
+    *,
+    origin: str | None = "same",
+    key: str | None = "server's",
+    content_type: str = "application/json",
+) -> http.client.HTTPResponse:
+    headers = {"Content-Type": content_type}
+    if origin is not None:
+        headers["Origin"] = f"http://127.0.0.1:{srv.port}" if origin == "same" else origin
+    if key is not None:
+        headers["X-Tracker-Token"] = srv.token if key == "server's" else key
+    payload = json.dumps(data if data is not None else {}).encode()
+    return request(srv, path, method="POST", headers=headers, payload=payload)
+
+
+def status_of(srv: DashboardServer, company: str) -> str:
+    details = json.loads(body(request(srv, f"/api/applications/{app_id(srv, company)}")))
+    return str(details["application"]["status"])
+
+
+def test_the_page_gets_the_token_and_the_allowed_moves(server: DashboardServer) -> None:
+    data = json.loads(body(request(server, "/api/dashboard")))
+    assert data["token"] == server.token and data["read_only"] is False
+    assert data["transitions"]["rejected"] == []
+    assert "applied" not in data["transitions"]["screening"]
+
+
+def test_moving_an_application_and_undoing_it(server: DashboardServer) -> None:
+    acme = app_id(server, "Acme")
+    response = move(server, f"/api/applications/{acme}/status", {"status": "screening"})
+    assert response.status == 200, body(response)
+    assert json.loads(body(response))["status"] == "screening"
+    assert status_of(server, "Acme") == "screening"
+    undone = move(server, f"/api/applications/{acme}/undo")
+    assert undone.status == 200
+    assert json.loads(body(undone))["application"]["status"] == "applied"
+    assert status_of(server, "Acme") == "applied"
+
+
+def test_a_move_against_the_rules_is_refused_with_the_reason(server: DashboardServer) -> None:
+    globex = app_id(server, "Globex")
+    response = move(server, f"/api/applications/{globex}/status", {"status": "applied"})
+    assert response.status == 409
+    assert "offer" in json.loads(body(response))["error"]
+    assert status_of(server, "Globex") == "offer"
+
+
+@pytest.mark.parametrize(
+    ("data", "code"),
+    [({"status": "hired"}, 400), ({}, 400), ([1, 2], 400), ({"status": "screening"}, 404)],
+)
+def test_bad_requests(server: DashboardServer, data: object, code: int) -> None:
+    path = (
+        "/api/applications/9999/status"
+        if code == 404
+        else (f"/api/applications/{app_id(server, 'Acme')}/status")
+    )
+    assert move(server, path, data).status == code
+    assert status_of(server, "Acme") == "applied"
+
+
+@pytest.mark.parametrize(
+    ("origin", "key", "content_type"),
+    [
+        ("https://evil.example", "server's", "application/json"),  # another site
+        (None, "server's", "application/json"),  # no Origin at all
+        ("null", "server's", "application/json"),  # sandboxed frame or file
+        ("same", None, "application/json"),  # no token: a cross-site form cannot set one
+        ("same", "guessed", "application/json"),
+        ("same", "server's", "text/plain"),  # what a cross-site form could send
+        ("same", "server's", "application/x-www-form-urlencoded"),
+    ],
+)
+def test_writes_only_come_from_the_dashboard_page(
+    server: DashboardServer, origin: str | None, key: str | None, content_type: str
+) -> None:
+    acme = app_id(server, "Acme")
+    response = move(
+        server,
+        f"/api/applications/{acme}/status",
+        {"status": "rejected"},
+        origin=origin,
+        key=key,
+        content_type=content_type,
+    )
+    assert response.status in (403, 415)
+    assert status_of(server, "Acme") == "applied"
+
+
+def test_an_oversized_body_is_refused_unread(server: DashboardServer) -> None:
+    acme = app_id(server, "Acme")
+    response = request(
+        server,
+        f"/api/applications/{acme}/status",
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Origin": f"http://127.0.0.1:{server.port}",
+            "X-Tracker-Token": server.token,
+        },
+        payload=b" " * 5000,
+    )
+    assert response.status == 413
+
+
+def test_read_only_mode_refuses_every_write(storage: Storage, clock: FakeClock) -> None:
+    fill_demo(storage, now=clock.now)
+    with DashboardServer(Tracker.create(storage, clock), port=0, read_only=True) as srv:
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            data = json.loads(body(request(srv, "/api/dashboard")))
+            assert data["read_only"] is True and data["token"] is None
+            acme = app_id(srv, "Acme")
+            response = move(srv, f"/api/applications/{acme}/status", {"status": "rejected"})
+            assert response.status == 403
+            assert status_of(srv, "Acme") == "applied"
+        finally:
+            srv.shutdown()
+            thread.join(5)
 
 
 @pytest.mark.parametrize("host", ["evil.example", "evil.example:8765", "127.0.0.1", ""])

@@ -126,15 +126,19 @@ are ready to track your own search.
 uvx job-tracker-mcp --web
 ```
 
-opens a read-only dashboard in your browser: key numbers, what to do today, a board by
-status where applications without news for a week turn amber and after two weeks red, and
-the analytics as charts. Click a card for its full history. It refreshes on its own while
-you talk to the assistant. Add `--demo` to see it with the fictional search.
+opens a dashboard in your browser: key numbers, what to do today, a board by status where
+applications without news for a week turn amber and after two weeks red, and the analytics as
+charts. Drag a card to another column to change its status; the same rules apply as when the
+assistant does it (statuses only move forward), and a mistake is one click on *Undo*. Click a
+card for its full history and the same moves as buttons. The page refreshes on its own while
+you talk to the assistant. Add `--demo` to try it on the fictional search, or `--read-only` to
+turn the moves off.
 
 ![The dashboard on the demo data](https://raw.githubusercontent.com/IgorAnatolyevich/job-tracker/main/docs/dashboard.png)
 
-It listens on 127.0.0.1 only (port 8765, or `--port`), answers only reads, and refuses
-requests for any other host name, so neither other computers nor web pages can get at it.
+It listens on 127.0.0.1 only (port 8765, or `--port`) and refuses requests for any other host
+name. A change is accepted only from the dashboard page itself (same origin, a per-run token,
+JSON), so neither other computers nor other web pages can read or change your data.
 
 ### Other apps
 

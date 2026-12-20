@@ -32,9 +32,11 @@
       <ul class="legend small" aria-label="Card colors">
         <li><span class="swatch warn"></span>quiet 7–13 days</li>
         <li><span class="swatch crit"></span>quiet 14+ days</li>
+        <li class="hint" id="drag-hint">drag a card to move it</li>
       </ul>
     </div>
     <div class="board" id="board"></div>
+    <div class="dropzones" id="dropzones"></div>
     <details class="closed">
       <summary id="closed-summary">Closed</summary>
       <div class="closed-list" id="closed"></div>
@@ -53,6 +55,7 @@
 </main>
 
 <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
 <div class="drawer-backdrop" id="backdrop" hidden></div>
 <aside class="drawer" id="drawer" aria-label="Application" hidden>

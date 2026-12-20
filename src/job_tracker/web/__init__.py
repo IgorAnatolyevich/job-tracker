@@ -1,4 +1,4 @@
-"""A read-only dashboard in the browser: ``job-tracker-mcp --web``."""
+"""A dashboard in the browser: ``job-tracker-mcp --web``."""
 
 from .app import DashboardServer, serve
 
