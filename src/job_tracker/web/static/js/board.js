@@ -99,7 +99,7 @@ function cardMeta(item, today) {
     );
   } else if (!meeting) {
     const where =
-      app.status === "wishlist"
+      app.applied_on === null
         ? "not sent yet"
         : `${label(app.status)} ${fmtDay(item.last_activity)}`;
     meta.push(el("span", { text: where }));

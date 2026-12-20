@@ -167,7 +167,10 @@ class ReminderService(Service):
         """Every application with its silence, the attention it needs and where it may go."""
         quiet_after = reminders.quiet_threshold(self._ctx.follow_up_days)
         upcoming = self._interviews.next_by_application()
-        items = [self._board_item(q, upcoming, quiet_after) for q in self._quiet(frozenset(Status))]
+        items = [
+            self._board_item(quiet, upcoming, quiet_after)
+            for quiet in self._quiet(frozenset(Status))
+        ]
         return Board(
             columns=list(PROCESS),
             closed=[s for s in Status if s in CLOSED_STATUSES],
@@ -177,19 +180,19 @@ class ReminderService(Service):
         )
 
     def _board_item(
-        self, q: QuietApplication, upcoming: dict[int, Interview], quiet_after: int
+        self, quiet: QuietApplication, upcoming: dict[int, Interview], quiet_after: int
     ) -> BoardItem:
-        status = q.application.status
-        meeting = reminders.meeting_that_counts(status, upcoming.get(q.application.id))
+        status = quiet.application.status
+        meeting = reminders.meeting_that_counts(status, upcoming.get(quiet.application.id))
         booked = meeting is not None
         return BoardItem(
-            application=q.application,
-            last_activity=q.last_activity,
-            quiet_days=q.quiet_days,
+            application=quiet.application,
+            last_activity=quiet.last_activity,
+            quiet_days=quiet.quiet_days,
             waiting=reminders.waiting_on_company(status, interview_booked=booked),
             attention=reminders.attention(
                 status,
-                q.quiet_days,
+                quiet.quiet_days,
                 interview_booked=booked,
                 quiet_after=quiet_after,
                 stale_after=DEFAULT_QUIET_DAYS,

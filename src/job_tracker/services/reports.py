@@ -50,7 +50,7 @@ class ReportService(Service):
         """Every application and interview as CSV text; saving it is the caller's job."""
         apps = sorted(self._storage.applications.search(limit=None), key=lambda a: a.id)
         # the text itself carries the times, so they go in local time
-        meetings = [self._ctx.localize(iv) for iv in self._storage.interviews.find()]
+        meetings = [self._ctx.localize(meeting) for meeting in self._storage.interviews.find()]
         day = self._ctx.today().isoformat()
         return CsvExport(
             files={

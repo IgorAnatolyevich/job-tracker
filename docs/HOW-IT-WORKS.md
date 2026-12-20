@@ -39,6 +39,15 @@ not say when the reply came.
 A new database and its folder are created readable by you only. Exports go to an `exports`
 folder next to the database.
 
+| Command-line option | Meaning |
+| --- | --- |
+| *(none)* | Run as an MCP server on stdio, for an AI app to start. |
+| `--demo` | Use the fictional demo search in memory; your database is not opened. |
+| `--web` | Open the dashboard in the browser instead of running the MCP server. |
+| `--read-only` | Dashboard: show only, no moving applications. |
+| `--port` | Dashboard port (default 8765, or a free one if it is taken). |
+| `--no-browser` | Dashboard: print the address instead of opening the browser. |
+
 ## Rules the code enforces
 
 - Statuses: `wishlist`, `applied`, `screening`, `interview`, `offer`, `rejected`, `ghosted`, `withdrawn`.
@@ -99,6 +108,12 @@ job_tracker/
   server/            MCP, a thin layer: arguments in, JSON out.
     app.py             Builds the server and registers every tool.
     tools/             One class per service; each public method is a tool.
+      base.py            What a set of tools is.
+      applications.py    One application at a time: add, move, undo, notes, dates, search.
+      imports.py         Importing a search under way.
+      interviews.py      Scheduling meetings, recording them, what is coming up.
+      reminders.py       Follow-ups, the day, ghosting.
+      reports.py         Analytics and the CSV export.
     instructions.py    What the model is told, with statuses read from the domain.
     errors.py          Domain errors with hints ("undo it with undo_status_change").
     schema.py          JSON schema helpers for tool arguments.
@@ -144,6 +159,7 @@ job_tracker/
     analytics.py       Response analytics over applications and status history.
     export.py          CSV text, with formula-like cells defused.
     urls.py            URL cleaning and job-board detection.
+    errors.py          Expected failures: not found, not allowed, invalid input, duplicate.
 ```
 
 The tests follow the same layers: `tests/domain`, `tests/storage`, `tests/services` and

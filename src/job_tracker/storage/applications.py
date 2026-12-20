@@ -63,7 +63,7 @@ class ApplicationRepository(Table):
                     stored(new.applied_on),
                     stored(new.status),
                     stored(new.follow_up_on),
-                    int(new.follow_up_auto and new.follow_up_on is not None),
+                    int(new.follow_up_auto),
                     json.dumps(new.tags, ensure_ascii=False),
                     stamp,
                     stamp,
@@ -108,7 +108,7 @@ class ApplicationRepository(Table):
         return self._update(
             app_id,
             "follow_up_on = ?, follow_up_auto = ?",
-            (on, int(auto and on is not None)),
+            (on, int(auto)),
             now,
         )
 

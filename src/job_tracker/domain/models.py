@@ -127,6 +127,12 @@ class ApplicationDraft(BaseModel):
     follow_up_auto: bool
     tags: list[str]
 
+    @model_validator(mode="after")
+    def _auto_needs_a_date(self) -> "ApplicationDraft":
+        if self.follow_up_auto and self.follow_up_on is None:
+            raise ValueError("an automatic follow-up needs a date")
+        return self
+
 
 class Application(BaseModel):
     """An application as stored: every value decided, with its timestamps."""

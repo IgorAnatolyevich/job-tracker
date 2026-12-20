@@ -164,9 +164,9 @@ class InterviewService(Service):
             outcomes=[InterviewOutcome.SCHEDULED],
         )
         upcoming: dict[int, Interview] = {}
-        for iv in scheduled:  # earliest first
-            if not interviews.has_ended(iv, now):
-                upcoming.setdefault(iv.application_id, iv)
+        for meeting in scheduled:  # earliest first
+            if not interviews.has_ended(meeting, now):
+                upcoming.setdefault(meeting.application_id, meeting)
         return upcoming
 
     @localized
@@ -177,13 +177,13 @@ class InterviewService(Service):
         return self._with_applications(interviews.needing_outcome(scheduled, now))
 
     def _with_applications(self, found: Sequence[Interview]) -> list[InterviewWithApplication]:
-        apps = self._storage.applications.by_ids({iv.application_id for iv in found})
+        apps = self._storage.applications.by_ids({meeting.application_id for meeting in found})
         return [
             InterviewWithApplication(
-                interview=iv,
-                company=apps[iv.application_id].company,
-                role=apps[iv.application_id].role,
-                status=apps[iv.application_id].status,
+                interview=meeting,
+                company=apps[meeting.application_id].company,
+                role=apps[meeting.application_id].role,
+                status=apps[meeting.application_id].status,
             )
-            for iv in found
+            for meeting in found
         ]

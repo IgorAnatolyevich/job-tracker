@@ -20,6 +20,8 @@ eye, and anything new it finds becomes a point here, or better, a test.
   - no function is longer than 40 lines (the demo's data excepted);
   - no private name (`_name`) is imported from another module.
 - [ ] Every public service method returns local time (`@localized`, checked by a test).
+- [ ] `tests/test_docs.py`: the reference names every tool, option, setting and module, and
+      quotes the numbers the code uses.
 - [ ] Tool descriptions quote limits from their definitions and contain no code.
 
 ## Checked by review
@@ -44,6 +46,6 @@ Code:
 - [ ] A bulk edit (rename, search and replace) is read back before it is committed.
 
 Docs and release:
-- [ ] `docs/HOW-IT-WORKS.md` matches the module tree.
+- [ ] `docs/HOW-IT-WORKS.md` says what each module and rule is for, not only that it exists.
 - [ ] The README describes what the user sees; a changed tool or option is in it.
 - [ ] A release bumps the version, has notes, and is verified from PyPI after publishing.

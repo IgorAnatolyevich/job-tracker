@@ -15,7 +15,8 @@ from .storage import Storage
 from .web import DEFAULT_PORT, serve
 
 
-def _parser() -> argparse.ArgumentParser:
+def build_parser() -> argparse.ArgumentParser:
+    """The command line: every option the program takes."""
     parser = argparse.ArgumentParser(
         prog="job-tracker-mcp",
         description="Job application tracker. Without options it runs as an MCP server on "
@@ -51,7 +52,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> None:
-    parser = _parser()
+    parser = build_parser()
     args = parser.parse_args(argv)
     if not args.web and (args.port is not None or args.no_browser or args.read_only):
         parser.error("--port, --no-browser and --read-only go with --web")

@@ -93,5 +93,7 @@ def has_ended(interview: Interview, now: datetime) -> bool:
 def needing_outcome(interviews: Iterable[Interview], now: datetime) -> list[Interview]:
     """Meetings that are over but still marked scheduled: ask how they went."""
     return [
-        iv for iv in interviews if iv.outcome is InterviewOutcome.SCHEDULED and has_ended(iv, now)
+        meeting
+        for meeting in interviews
+        if meeting.outcome is InterviewOutcome.SCHEDULED and has_ended(meeting, now)
     ]
