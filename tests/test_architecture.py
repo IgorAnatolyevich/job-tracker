@@ -91,6 +91,96 @@ def test_every_module_has_rules() -> None:
     assert parts - known == set(), "give the new module its rules in FORBIDDEN"
 
 
+def _raised(path: Path) -> set[str]:
+    """Names of the exceptions the module raises."""
+    found = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call):
+            func = node.exc.func
+            if isinstance(func, ast.Name):
+                found.add(func.id)
+    return found
+
+
+# Breaking a business rule is decided in the domain. The layers above may refuse a bad
+# argument of their own API (InvalidInputError), but never decide what is allowed.
+RULE_ERRORS = {"NotAllowedError", "InvalidTransitionError", "DuplicateApplicationError"}
+RULE_ERRORS_ALLOWED_IN = {
+    # Finding the duplicate takes a query, so the service asks storage and refuses.
+    ("services", "applications.py"): {"DuplicateApplicationError"},
+}
+
+
+def test_only_the_domain_decides_what_is_allowed() -> None:
+    violations = []
+    for path in sorted(PACKAGE.rglob("*.py")):
+        layer = path.relative_to(PACKAGE).parts[0]
+        if layer == "domain":
+            continue
+        allowed = RULE_ERRORS_ALLOWED_IN.get((layer, path.name), set())
+        for name in sorted((_raised(path) & RULE_ERRORS) - allowed):
+            violations.append(f"{path.relative_to(PACKAGE)} raises {name}")
+    assert violations == []
+
+
+# Domain modules with nothing to test on their own: the error types and the limits.
+UNTESTED_DOMAIN = {"__init__", "errors", "limits"}
+
+
+def test_every_domain_module_has_its_own_tests() -> None:
+    tests = PACKAGE.parent.parent / "tests" / "domain"
+    modules = {p.stem for p in (PACKAGE / "domain").glob("*.py")} - UNTESTED_DOMAIN
+    missing = sorted(m for m in modules if not (tests / f"test_{m}.py").exists())
+    assert missing == [], "the rules are tested where they live, not only through services"
+
+
+# Data, not logic: the demo search is one long literal.
+LONG_ALLOWED = {("demo", "script.py", "script")}
+MAX_FUNCTION_LINES = 40
+
+
+def test_every_module_and_class_says_what_it_is_for() -> None:
+    missing = []
+    for path in sorted(PACKAGE.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        name = path.relative_to(PACKAGE)
+        if tree.body and not ast.get_docstring(tree):
+            missing.append(str(name))
+        missing += [
+            f"{name}: {node.name}"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ClassDef) and not ast.get_docstring(node)
+        ]
+    assert missing == []
+
+
+def test_functions_are_short_enough_to_read_at_once() -> None:
+    long = []
+    for path in sorted(PACKAGE.rglob("*.py")):
+        parts = path.relative_to(PACKAGE).parts
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            body_lines = (node.end_lineno or node.lineno) - node.body[0].lineno + 1
+            if body_lines > MAX_FUNCTION_LINES and (parts[0], path.name, node.name) not in (
+                LONG_ALLOWED
+            ):
+                long.append(f"{path.relative_to(PACKAGE)}: {node.name} ({body_lines} lines)")
+    assert long == []
+
+
+def test_no_private_name_is_imported_from_another_module() -> None:
+    found = [
+        f"{path.relative_to(PACKAGE)} imports {alias.name} from {node.module}"
+        for path in sorted(PACKAGE.rglob("*.py"))
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+        if alias.name.startswith("_") and not alias.name.startswith("__")
+    ]
+    assert found == []
+
+
 def test_the_relative_import_resolver_sees_upward_imports() -> None:
     # Guards the test itself: services do import storage, so it must be resolved as such.
     assert "job_tracker.storage" in _imports(PACKAGE / "services" / "context.py")

@@ -2,7 +2,7 @@
 
 import json
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import date, datetime
 
 from ..domain.errors import NotFoundError
@@ -139,6 +139,14 @@ class ApplicationRepository(Table):
         if not rows:
             raise NotFoundError(f"application {app_id} not found")
         return _to_application(rows[0])
+
+    def by_ids(self, ids: Collection[int]) -> dict[int, Application]:
+        """The applications with these ids, by id; unknown ids are left out."""
+        if not ids:
+            return {}
+        where = Where()
+        where.one_of("id", sorted(set(ids)))
+        return {app.id: app for app in self._select(str(where), where.params)}
 
     def find_by_keys(self, company_key: str, role_key: str) -> list[Application]:
         """Applications stored with exactly these company and role keys."""

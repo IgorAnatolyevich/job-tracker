@@ -11,8 +11,14 @@ from datetime import date, datetime
 from pydantic import BaseModel, Field
 
 from ..domain import reminders
-from ..domain.applications import draft_application
-from ..domain.errors import DuplicateApplicationError, InvalidInputError, NotAllowedError
+from ..domain.applications import (
+    check_follow_up_allowed,
+    check_undo,
+    draft_application,
+    sent_on_after_move,
+    undo_unsends,
+)
+from ..domain.errors import DuplicateApplicationError, InvalidInputError
 from ..domain.models import (
     Application,
     ApplicationDraft,
@@ -21,48 +27,28 @@ from ..domain.models import (
     Note,
     PostingStatus,
     StatusChange,
-    norm_key,
 )
-from ..domain.statuses import (
-    TERMINAL_STATUSES,
-    UNSENT_STATUSES,
-    Status,
-    allowed_moves,
-    check_transition,
-)
+from ..domain.statuses import Status, allowed_moves, check_transition
+from ..domain.text import clean_note, norm_key, required_note
 from .context import Service, localized
-from .inputs import clean_note, required_note
 from .limits import DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT
 
 
 class UndoResult(BaseModel):
+    """The application after an undo, and the change that was taken back."""
+
     application: Application = Field(description="The application, back in its old status")
     undone: StatusChange = Field(description="The change that was taken back")
 
 
 class ApplicationDetails(BaseModel):
+    """One application with everything recorded about it."""
+
     application: Application
     notes: list[Note]
     history: list[StatusChange]
     interviews: list[Interview]
     moves: list[Status] = Field(description="Statuses it may move to now")
-
-
-def _check_undo(app_id: int, last: StatusChange, expected: tuple[Status, Status] | None) -> None:
-    """Refuse to undo the creation entry, or a change other than the one the caller saw."""
-    if last.from_status is None:
-        raise NotAllowedError(
-            f"application {app_id} has no status change to undo; its status is the one it was "
-            "added with"
-        )
-    if expected is not None and expected != (last.from_status, last.to_status):
-        want, got = (
-            f"{a.value} -> {b.value}" for a, b in (expected, (last.from_status, last.to_status))
-        )
-        raise NotAllowedError(
-            f"the latest change of application {app_id} is now {got}, not {want}; "
-            "nothing was undone"
-        )
 
 
 class ApplicationService(Service):
@@ -105,8 +91,7 @@ class ApplicationService(Service):
             current = self._storage.applications.get(app_id)
             check_transition(app_id, current.status, status)
             now = self._ctx.now()
-            sending = current.applied_on is None and status not in UNSENT_STATUSES
-            applied_on = now.date() if sending else None
+            applied_on = sent_on_after_move(current, status, today=now.date())
             updated = self._storage.applications.set_status(
                 app_id, status, now=now, applied_on=applied_on
             )
@@ -130,11 +115,10 @@ class ApplicationService(Service):
         with self._storage.atomic():
             self._storage.applications.get(app_id)  # raises NotFoundError for unknown ids
             last = self._storage.history.of(app_id)[-1]
-            _check_undo(app_id, last, expected)
+            check_undo(app_id, last, expected)
             now = self._ctx.now()
-            # Leaving the wishlist is what set the application date (a wishlist entry has none).
             self._storage.applications.undo_last_change(
-                app_id, clear_applied_on=last.from_status is Status.WISHLIST, now=now
+                app_id, clear_applied_on=undo_unsends(last), now=now
             )
             restored = self._replan_follow_up(self._storage.applications.get(app_id), now=now)
             return UndoResult(application=restored, undone=last)
@@ -147,12 +131,7 @@ class ApplicationService(Service):
     def set_follow_up(self, app_id: int, on: date | None) -> Application:
         """Set or clear the follow-up date by hand: automatic planning leaves it alone."""
         with self._storage.atomic():
-            current = self._storage.applications.get(app_id)
-            if on is not None and current.status in TERMINAL_STATUSES:
-                raise NotAllowedError(
-                    f"application {app_id} is {current.status.value}; a finished application "
-                    "has nothing to follow up"
-                )
+            check_follow_up_allowed(self._storage.applications.get(app_id), on)
             return self._storage.applications.set_follow_up(
                 app_id, on, now=self._ctx.now(), auto=False
             )

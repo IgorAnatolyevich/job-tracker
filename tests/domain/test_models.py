@@ -5,7 +5,7 @@ from datetime import date
 import pytest
 from pydantic import ValidationError
 
-from job_tracker.domain.models import ImportItem, NewApplication, norm_key
+from job_tracker.domain.models import ImportItem, NewApplication
 from job_tracker.domain.statuses import Status
 
 
@@ -62,14 +62,6 @@ def test_too_many_or_too_long_tags_are_rejected() -> None:
 def test_unknown_fields_are_rejected() -> None:
     with pytest.raises(ValidationError):
         NewApplication.model_validate({"company": "A", "role": "B", "salary": "secret"})
-
-
-def test_norm_key_ignores_case_and_extra_whitespace_including_cyrillic() -> None:
-    assert norm_key("  Яндекс   Go ") == norm_key("яндекс go")
-
-
-def test_norm_key_treats_yo_as_ye() -> None:
-    assert norm_key("Ёлка Счёт") == norm_key("елка счет")
 
 
 @pytest.mark.parametrize("final", [Status.REJECTED, Status.WITHDRAWN])

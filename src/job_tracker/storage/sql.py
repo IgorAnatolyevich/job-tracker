@@ -5,7 +5,7 @@ correctly as text. Callers always pass timezone-aware datetimes.
 """
 
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from enum import Enum
@@ -59,7 +59,7 @@ class Where:
         self._clauses.append(clause)
         self.params.extend(params)
 
-    def one_of(self, column: str, values: list[str]) -> None:
+    def one_of(self, column: str, values: Sequence[object]) -> None:
         self.add(f"{column} IN ({','.join('?' * len(values))})", *values)
 
     def __str__(self) -> str:

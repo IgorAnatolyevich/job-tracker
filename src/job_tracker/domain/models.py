@@ -6,17 +6,23 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .limits import MAX_NAME_LENGTH, MAX_TAG_LENGTH, MAX_TAGS, MAX_URL_LENGTH
 from .statuses import TERMINAL_STATUSES, Status
+from .text import norm_key
 from .urls import clean_url
 
 
 class PostingStatus(StrEnum):
+    """Whether the job posting is still open, as last checked."""
+
     OPEN = "open"
     CLOSED = "closed"
     UNKNOWN = "unknown"
 
 
 class InterviewKind(StrEnum):
+    """What a meeting is; the kind tells how far the application got."""
+
     HR = "hr"  # recruiter or HR screen
     TECHNICAL = "technical"  # coding, system design, technical discussion
     TAKE_HOME = "take_home"  # test assignment
@@ -25,30 +31,15 @@ class InterviewKind(StrEnum):
 
 
 class InterviewOutcome(StrEnum):
+    """Whether a meeting is still ahead, took place or was called off."""
+
     SCHEDULED = "scheduled"
     COMPLETED = "completed"
     CANCELLED = "cancelled"
 
 
-# Limits of the data itself.
-MAX_NAME_LENGTH = 200  # company and role
-MAX_URL_LENGTH = 2000
-MAX_TAGS = 20
-MAX_TAG_LENGTH = 40
-MAX_NOTE_LENGTH = 5000  # notes, also an interview's notes
-MAX_INTERVIEW_FIELD_LENGTH = 500  # with whom, where
-MAX_INTERVIEW_MINUTES = 24 * 60
-
-
-def norm_key(text: str) -> str:
-    """Key used for duplicate detection and search.
-
-    Ignores case and runs of whitespace, and treats Russian 'ё' as 'е'.
-    """
-    return " ".join(text.casefold().replace("ё", "е").split())
-
-
 def normalize_tags(tags: list[str]) -> list[str]:
+    """Tags as keys, without duplicates or blanks, within the limits."""
     seen: dict[str, None] = {}
     for tag in tags:
         value = norm_key(tag)
@@ -138,6 +129,8 @@ class ApplicationDraft(BaseModel):
 
 
 class Application(BaseModel):
+    """An application as stored: every value decided, with its timestamps."""
+
     id: int
     company: str
     role: str
@@ -159,6 +152,8 @@ class Application(BaseModel):
 
 
 class Note(BaseModel):
+    """A free-text note on an application."""
+
     id: int
     application_id: int
     created_at: datetime
@@ -166,6 +161,8 @@ class Note(BaseModel):
 
 
 class StatusChange(BaseModel):
+    """One entry of the status history; ``from_status`` is None on adding."""
+
     application_id: int
     changed_at: datetime
     from_status: Status | None
@@ -173,6 +170,8 @@ class StatusChange(BaseModel):
 
 
 class Interview(BaseModel):
+    """A meeting of an application: when, what kind, with whom, how it went."""
+
     id: int
     application_id: int
     scheduled_at: datetime = Field(description="Start, in the user's local time")

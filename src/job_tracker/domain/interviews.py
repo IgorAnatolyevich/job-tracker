@@ -1,11 +1,14 @@
-"""Interview rules as pure functions: what a meeting says about the application's stage,
-when to follow up after it, and which meetings still need their outcome recorded."""
+"""Interview rules as pure functions: which meetings may be added or completed, what a
+meeting says about the application's stage, when to follow up after it, and which meetings
+still need their outcome recorded."""
 
 from collections.abc import Iterable
 from datetime import date, datetime, timedelta
 
+from .errors import InvalidInputError, NotAllowedError
+from .limits import MAX_INTERVIEW_MINUTES
 from .models import Application, Interview, InterviewKind, InterviewOutcome
-from .statuses import PROCESS, TRANSITIONS, Status
+from .statuses import PROCESS, TERMINAL_STATUSES, TRANSITIONS, Status
 
 # How far along the process each status is; ghosted sits where it left off at the earliest.
 _STAGE = {status: step for step, status in enumerate(PROCESS)}
@@ -21,6 +24,29 @@ _KIND_STAGE = {
 
 # Assumed length when none is given, to tell whether a meeting is over.
 DEFAULT_DURATION = timedelta(hours=1)
+
+
+def check_duration(minutes: int | None) -> None:
+    if minutes is not None and not 1 <= minutes <= MAX_INTERVIEW_MINUTES:
+        raise InvalidInputError(f"duration_minutes must be between 1 and {MAX_INTERVIEW_MINUTES}")
+
+
+def check_can_schedule(app: Application) -> None:
+    """A finished application gets no new meetings."""
+    if app.status in TERMINAL_STATUSES:
+        raise NotAllowedError(
+            f"application {app.id} is {app.status.value}; a finished application gets no new "
+            "interviews"
+        )
+
+
+def check_can_complete(starts: datetime, now: datetime) -> None:
+    """A meeting can be recorded as completed only once it has started."""
+    if starts > now:
+        raise InvalidInputError(
+            "this interview has not started yet, so it cannot be completed; "
+            "reschedule it first if the date is wrong"
+        )
 
 
 def status_after_scheduling(current: Status, kind: InterviewKind) -> Status | None:

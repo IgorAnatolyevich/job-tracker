@@ -52,6 +52,8 @@ def _file(name: str) -> bytes:
 
 
 class _Handler(BaseHTTPRequestHandler):
+    """One request: let the guard check it, then serve a file or ask the API."""
+
     server: "DashboardServer"
     server_version = "job-tracker"
     sys_version = ""
@@ -151,6 +153,8 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 class DashboardServer(ThreadingHTTPServer):
+    """The dashboard on the loopback address, with its guard and API."""
+
     daemon_threads = True
     # On Windows SO_REUSEADDR lets a second server bind a port already in use.
     allow_reuse_address = sys.platform != "win32"

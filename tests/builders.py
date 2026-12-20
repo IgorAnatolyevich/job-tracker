@@ -14,6 +14,7 @@ from job_tracker.domain.models import (
     InterviewOutcome,
     NewApplication,
     PostingStatus,
+    StatusChange,
 )
 from job_tracker.domain.statuses import Status
 from job_tracker.services import Tracker
@@ -42,25 +43,42 @@ def at(day: int, hour: int = 15, minute: int = 0) -> datetime:
 
 
 def application(
-    status: Status = Status.APPLIED, follow_up_on: date | None = None, *, auto: bool = False
+    status: Status = Status.APPLIED,
+    follow_up_on: date | None = None,
+    *,
+    auto: bool = False,
+    app_id: int = 1,
+    company: str = "Acme",
+    applied_on: date | None = date(2026, 12, 1),
+    source: str | None = None,
+    tags: list[str] | None = None,
 ) -> Application:
     """An application as storage returns it, for the pure domain rules; sent on 1 December."""
     stamp = datetime(2026, 12, 1, 9, 0, tzinfo=UTC_PLUS_2)
     return Application(
-        id=1,
-        company="Acme",
+        id=app_id,
+        company=company,
         role="Dev",
         url=None,
-        source=None,
-        applied_on=date(2026, 12, 1),
+        source=source,
+        applied_on=applied_on,
         status=status,
         posting_status=PostingStatus.UNKNOWN,
         last_checked=None,
         follow_up_on=follow_up_on,
         follow_up_auto=auto,
-        tags=[],
+        tags=tags or [],
         created_at=stamp,
         updated_at=stamp,
+    )
+
+
+def change(
+    app_id: int, moment: datetime, from_status: Status | None, to_status: Status
+) -> StatusChange:
+    """One entry of the status history; ``from_status`` None is the entry made on adding."""
+    return StatusChange(
+        application_id=app_id, changed_at=moment, from_status=from_status, to_status=to_status
     )
 
 

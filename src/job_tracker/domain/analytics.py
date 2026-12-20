@@ -30,11 +30,15 @@ UNKNOWN_STAGE = "unknown"
 
 
 class Period(StrEnum):
+    """How applications are grouped in time: by the week or the month they were sent."""
+
     WEEK = "week"
     MONTH = "month"
 
 
 class GroupStats(BaseModel):
+    """Reply, interview and offer counts of one group of sent applications."""
+
     key: str
     applied: int = Field(description="Sent applications in the group")
     responded: int = Field(description="Got any reply: screening, interview, offer or rejection")
@@ -44,6 +48,8 @@ class GroupStats(BaseModel):
 
 
 class DurationStats(BaseModel):
+    """Days something took, over the applications it could be measured for."""
+
     count: int = Field(description="How many applications the numbers are based on")
     median_days: float | None
     min_days: int | None
@@ -51,6 +57,8 @@ class DurationStats(BaseModel):
 
 
 class Analytics(BaseModel):
+    """Where applications get answers and how fast: the whole report."""
+
     applied_from: date | None
     applied_to: date | None
     period: Period

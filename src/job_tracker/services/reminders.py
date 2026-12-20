@@ -8,19 +8,13 @@ from pydantic import BaseModel, Field
 from ..domain import reminders
 from ..domain.errors import InvalidInputError
 from ..domain.models import Application, Interview
-from ..domain.reminders import (
-    DEFAULT_FOLLOW_UP_DAYS,
-    DEFAULT_QUIET_DAYS,
-    Attention,
-    QuietApplication,
-)
+from ..domain.reminders import DEFAULT_QUIET_DAYS, Attention, QuietApplication
 from ..domain.statuses import (
     ACTIVE_STATUSES,
     CLOSED_STATUSES,
     GHOSTABLE_STATUSES,
     OPEN_STATUSES,
     PROCESS,
-    WAITING_STATUSES,
     Status,
     allowed_moves,
 )
@@ -30,16 +24,22 @@ from .interviews import InterviewService, InterviewWithApplication
 
 
 class SkippedId(BaseModel):
+    """An id that was not marked ghosted, and why."""
+
     id: int
     reason: str
 
 
 class GhostResult(BaseModel):
+    """Which applications were marked ghosted and which were skipped."""
+
     marked: list[Application]
     skipped: list[SkippedId]
 
 
 class DailySummary(BaseModel):
+    """What needs attention today."""
+
     today: date
     interviews_soon: list[InterviewWithApplication] = Field(
         description="Scheduled interviews today and tomorrow, earliest first"
@@ -62,6 +62,8 @@ class DailySummary(BaseModel):
 
 
 class BoardItem(BaseModel):
+    """One card of the board: an application, its silence and where it may go."""
+
     application: Application
     last_activity: date = Field(
         description="Last recorded status change, or the application date if none since"
@@ -79,6 +81,8 @@ class BoardItem(BaseModel):
 
 
 class Board(BaseModel):
+    """Every application laid out by status, with the thresholds of attention."""
+
     columns: list[Status] = Field(description="Statuses shown as columns, in process order")
     closed: list[Status] = Field(description="Statuses of applications out of the running")
     quiet_after: int = Field(description="Days of silence after which attention is 'quiet'")
@@ -161,8 +165,7 @@ class ReminderService(Service):
     @localized
     def board(self) -> Board:
         """Every application with its silence, the attention it needs and where it may go."""
-        # A follow-up is due after follow_up_days of silence; it never waits past "stale".
-        quiet_after = min(self._ctx.follow_up_days or DEFAULT_FOLLOW_UP_DAYS, DEFAULT_QUIET_DAYS)
+        quiet_after = reminders.quiet_threshold(self._ctx.follow_up_days)
         upcoming = self._interviews.next_by_application()
         items = [self._board_item(q, upcoming, quiet_after) for q in self._quiet(frozenset(Status))]
         return Board(
@@ -177,12 +180,13 @@ class ReminderService(Service):
         self, q: QuietApplication, upcoming: dict[int, Interview], quiet_after: int
     ) -> BoardItem:
         status = q.application.status
-        booked = status not in CLOSED_STATUSES and q.application.id in upcoming
+        meeting = reminders.meeting_that_counts(status, upcoming.get(q.application.id))
+        booked = meeting is not None
         return BoardItem(
             application=q.application,
             last_activity=q.last_activity,
             quiet_days=q.quiet_days,
-            waiting=status in WAITING_STATUSES and not booked,
+            waiting=reminders.waiting_on_company(status, interview_booked=booked),
             attention=reminders.attention(
                 status,
                 q.quiet_days,
@@ -190,7 +194,7 @@ class ReminderService(Service):
                 quiet_after=quiet_after,
                 stale_after=DEFAULT_QUIET_DAYS,
             ),
-            next_interview=upcoming.get(q.application.id) if booked else None,
+            next_interview=meeting,
             moves=allowed_moves(status),
         )
 

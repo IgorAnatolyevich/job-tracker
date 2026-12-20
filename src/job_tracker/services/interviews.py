@@ -10,24 +10,19 @@ from datetime import datetime, timedelta
 from pydantic import BaseModel, Field
 
 from ..domain import interviews
-from ..domain.errors import InvalidInputError, NotAllowedError
-from ..domain.models import (
-    MAX_INTERVIEW_FIELD_LENGTH,
-    MAX_INTERVIEW_MINUTES,
-    MAX_NOTE_LENGTH,
-    Application,
-    Interview,
-    InterviewKind,
-    InterviewOutcome,
-)
-from ..domain.statuses import TERMINAL_STATUSES, Status
+from ..domain.errors import InvalidInputError
+from ..domain.limits import MAX_INTERVIEW_FIELD_LENGTH, MAX_INTERVIEW_MINUTES, MAX_NOTE_LENGTH
+from ..domain.models import Application, Interview, InterviewKind, InterviewOutcome
+from ..domain.statuses import Status
+from ..domain.text import clean_text
 from .applications import ApplicationService
 from .context import Service, ServiceContext, localized
-from .inputs import clean_text
 from .limits import DEFAULT_UPCOMING_DAYS, MAX_UPCOMING_DAYS
 
 
 class InterviewWithApplication(BaseModel):
+    """A meeting with the company, role and status of its application."""
+
     interview: Interview
     company: str
     role: str
@@ -35,22 +30,10 @@ class InterviewWithApplication(BaseModel):
 
 
 class ScheduledInterview(BaseModel):
+    """A meeting just booked, and its application after any move it caused."""
+
     interview: Interview
     application: Application = Field(description="The application, after any status change")
-
-
-def _check_duration(minutes: int | None) -> None:
-    if minutes is not None and not 1 <= minutes <= MAX_INTERVIEW_MINUTES:
-        raise InvalidInputError(f"duration_minutes must be between 1 and {MAX_INTERVIEW_MINUTES}")
-
-
-def _check_started(starts: datetime, now: datetime) -> None:
-    """A meeting can be recorded as completed only once it has started."""
-    if starts > now:
-        raise InvalidInputError(
-            "this interview has not started yet, so it cannot be completed; "
-            "reschedule it first if the date is wrong"
-        )
 
 
 def _cleaned_texts(**values: str | None) -> dict[str, str | None]:
@@ -88,15 +71,11 @@ class InterviewService(Service):
         other named round to interview (only ever forward). After the meeting the next move
         is the company's, so an automatic follow-up is planned for some days after it.
         """
-        _check_duration(duration_minutes)
+        interviews.check_duration(duration_minutes)
         texts = _cleaned_texts(with_whom=with_whom, location=location, notes=notes)
         with self._storage.atomic():
             app = self._storage.applications.get(app_id)
-            if app.status in TERMINAL_STATUSES:
-                raise NotAllowedError(
-                    f"application {app_id} is {app.status.value}; a finished application gets "
-                    "no new interviews"
-                )
+            interviews.check_can_schedule(app)
             interview = self._storage.interviews.add(
                 app_id,
                 scheduled_at=self._ctx.aware(scheduled_at),
@@ -138,7 +117,7 @@ class InterviewService(Service):
 
         Only the fields given change. A meeting can be marked completed once it has started.
         """
-        _check_duration(duration_minutes)
+        interviews.check_duration(duration_minutes)
         starts = self._ctx.aware(scheduled_at) if scheduled_at is not None else None
         fields = {
             "scheduled_at": starts,
@@ -160,7 +139,7 @@ class InterviewService(Service):
             now = self._ctx.now()
             if outcome is InterviewOutcome.COMPLETED:
                 current = self._storage.interviews.get(interview_id)
-                _check_started(starts or current.scheduled_at, now)
+                interviews.check_can_complete(starts or current.scheduled_at, now)
             return self._storage.interviews.update(interview_id, changes, now=now)
 
     @localized
@@ -198,7 +177,7 @@ class InterviewService(Service):
         return self._with_applications(interviews.needing_outcome(scheduled, now))
 
     def _with_applications(self, found: Sequence[Interview]) -> list[InterviewWithApplication]:
-        apps = {app.id: app for app in self._storage.applications.search(limit=None)}
+        apps = self._storage.applications.by_ids({iv.application_id for iv in found})
         return [
             InterviewWithApplication(
                 interview=iv,

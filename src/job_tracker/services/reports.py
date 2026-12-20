@@ -11,6 +11,8 @@ from .context import Service, localized
 
 
 class CsvExport(BaseModel):
+    """CSV texts by file name; saving them is the interface's job."""
+
     files: dict[str, str] = Field(description="File name -> CSV text, named by today's date")
 
 

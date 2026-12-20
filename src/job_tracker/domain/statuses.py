@@ -10,6 +10,8 @@ from .errors import InvalidTransitionError
 
 
 class Status(StrEnum):
+    """Where an application stands in the job search."""
+
     WISHLIST = "wishlist"
     APPLIED = "applied"
     SCREENING = "screening"

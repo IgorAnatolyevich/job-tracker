@@ -8,7 +8,7 @@ from job_tracker.domain import reminders
 from job_tracker.domain.models import Application, StatusChange
 from job_tracker.domain.statuses import Status
 
-from ..builders import UTC_PLUS_2, application
+from ..builders import UTC_PLUS_2, application, at, interview
 
 TODAY = date(2026, 12, 18)
 
@@ -87,3 +87,22 @@ def test_attention_when_follow_ups_come_later_than_ghosting() -> None:
         Status.APPLIED, 15, interview_booked=False, quiet_after=20, stale_after=14
     )
     assert level is reminders.Attention.STALE
+
+
+@pytest.mark.parametrize(("follow_up_days", "expected"), [(3, 3), (None, 7), (30, 14)])
+def test_quiet_comes_when_a_follow_up_is_due_and_never_after_stale(
+    follow_up_days: int | None, expected: int
+) -> None:
+    assert reminders.quiet_threshold(follow_up_days) == expected
+
+
+def test_a_closed_application_has_no_meeting_that_counts() -> None:
+    meeting = interview(at(22))
+    assert reminders.meeting_that_counts(Status.INTERVIEW, meeting) is meeting
+    assert reminders.meeting_that_counts(Status.GHOSTED, meeting) is None
+
+
+def test_waiting_on_the_company_means_their_move_and_no_meeting_booked() -> None:
+    assert reminders.waiting_on_company(Status.APPLIED, interview_booked=False)
+    assert not reminders.waiting_on_company(Status.INTERVIEW, interview_booked=True)
+    assert not reminders.waiting_on_company(Status.WISHLIST, interview_booked=False)

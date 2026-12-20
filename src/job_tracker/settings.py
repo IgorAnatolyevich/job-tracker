@@ -38,6 +38,8 @@ def follow_up_days_from_env(env: Mapping[str, str] = os.environ) -> int | None:
 
 @dataclass(frozen=True)
 class Settings:
+    """What the environment configures: the database and the follow-up delay."""
+
     db_path: Path
     follow_up_days: int | None
 

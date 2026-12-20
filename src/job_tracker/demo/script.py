@@ -31,17 +31,23 @@ def _site(slug: str) -> str:
 
 @dataclass(frozen=True)
 class ChangeStatus:
+    """Move the application to a status, with an optional note."""
+
     status: Status
     note: str | None = None
 
 
 @dataclass(frozen=True)
 class AddNote:
+    """Attach a note."""
+
     text: str
 
 
 @dataclass(frozen=True)
 class Schedule:
+    """Book a meeting, named so that its outcome can be recorded later."""
+
     name: str  # to refer to the meeting when recording how it went
     kind: InterviewKind
     days_ago: int
@@ -53,6 +59,8 @@ class Schedule:
 
 @dataclass(frozen=True)
 class Record:
+    """Record how a booked meeting went."""
+
     name: str
     outcome: InterviewOutcome
     notes: str | None
@@ -65,6 +73,8 @@ type Event = tuple[int, int, Action]
 
 @dataclass
 class DemoApp:
+    """One application of the demo search and what happened to it, in days before today."""
+
     key: str
     company: str
     role: str

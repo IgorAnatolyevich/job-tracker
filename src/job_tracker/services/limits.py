@@ -2,7 +2,7 @@
 
 The services enforce them; the interfaces use the same names for their defaults and quote
 them in their descriptions, so a changed limit cannot leave a stale number behind. Limits
-of the data itself (text lengths, meeting length) are in ``domain.models``.
+of the data itself (text lengths, meeting length) are in ``domain.limits``.
 """
 
 # list_applications / search

@@ -202,3 +202,12 @@ def test_count_by_status(storage: Storage) -> None:
     assert storage.applications.count(Status.APPLIED) == 2
     assert storage.applications.count(Status.WISHLIST) == 1
     assert storage.applications.count(Status.OFFER) == 0
+
+
+def test_by_ids_returns_the_known_ones_by_id(storage: Storage) -> None:
+    first = storage.applications.add(draft("A"), now=NOW)
+    second = storage.applications.add(draft("B"), now=NOW)
+    found = storage.applications.by_ids([second.id, first.id, 999])
+    assert sorted(found) == [first.id, second.id]
+    assert found[second.id].company == "B"
+    assert storage.applications.by_ids([]) == {}

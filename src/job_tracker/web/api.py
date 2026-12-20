@@ -45,6 +45,8 @@ def _status(value: object) -> Status:
 
 @dataclass(frozen=True)
 class Api:
+    """The dashboard's requests, answered through the services."""
+
     tracker: Tracker
     demo: bool
     token: str | None  # None: the dashboard is read-only

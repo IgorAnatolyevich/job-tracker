@@ -106,10 +106,12 @@ job_tracker/
     server.py          HTTP transport: the page's files, requests, answers.
     security.py        Who may read and write: loopback, Host, Origin, token, CSP.
     api.py             The JSON API over the services, with no HTTP in it.
+    errors.py          Domain errors as HTTP statuses.
     static/            The page; js/ holds one ES module per part (board, drag, charts...).
   files.py           Files written for the user, such as CSV exports.
-  services/          Use cases: check a command against the rules, run it in one
-                     transaction, store the result, return it in local time.
+  services/          Use cases: load what the rules need, ask the domain, run it in one
+                     transaction, store the result, return it in local time. They check
+                     the arguments of their own API, never a business rule.
     applications.py    Adding, the status lifecycle and undo, notes, follow-up dates.
     imports.py         A search under way: many applications at once, reply dates.
     interviews.py      Scheduling, recording outcomes, what is coming up.
@@ -118,7 +120,7 @@ job_tracker/
     limits.py          Paging limits and defaults of the API, shared with the interfaces.
     tracker.py         The services wired together.
     context.py         What they share: the Service base, storage, clock, settings, local time.
-    inputs.py          Checking and describing input.
+    inputs.py          Describing invalid input, for the services and the interfaces.
   storage/           Persistence, no business rules: stores and finds what it is given.
     store.py           Storage: the database and its repositories, one per table.
     applications.py    Applications; a status change also writes the history.
@@ -131,10 +133,14 @@ job_tracker/
   domain/            The rules, as plain data in, data out. No SQLite, files or MCP.
     statuses.py        Statuses, the groups the rules use, the order of the process,
                        the transition table.
-    models.py          Pydantic models, input validation and the limits of the data.
-    applications.py    A new application with every default decided.
+    models.py          Pydantic models and the validation of a new application.
+    limits.py          Limits of the data: text lengths, tags, meeting length.
+    text.py            Comparable keys of names; checks of notes and short fields.
+    applications.py    Defaults of a new application, what a move sets, follow-ups, undo.
+    imports.py         When the reply date of an imported application may be filled in.
     reminders.py       Follow-up planning, quiet applications, how urgent the silence is.
-    interviews.py      What an interview means for the status and the follow-up.
+    interviews.py      Which meetings may be added or completed, what one means for the
+                       status and the follow-up.
     analytics.py       Response analytics over applications and status history.
     export.py          CSV text, with formula-like cells defused.
     urls.py            URL cleaning and job-board detection.
@@ -142,7 +148,12 @@ job_tracker/
 
 The tests follow the same layers: `tests/domain`, `tests/storage`, `tests/services` and
 `tests/interfaces`, with `tests/test_architecture.py` over all of them; test data and the
-fake clock come from `tests/builders.py`.
+fake clock come from `tests/builders.py`. Every domain module has its own tests, so a rule
+is checked where it lives, not only through a service.
+
+The architecture tests also keep each kind of code in its layer: an import that reaches
+upwards fails the build, and so does a service, repository or interface that raises a
+business-rule error (`NotAllowedError` and its kind) instead of asking the domain.
 
 The services depend on each other in one direction: `reminders` → `interviews` →
 `applications` ← `imports`, and `reports` on none. `applications` owns an application's
@@ -172,6 +183,10 @@ uv run ruff check .
 uv run ruff format .
 uv run mypy
 ```
+
+The dashboard's script modules are checked by ESLint in CI (`eslint.config.js`, run with
+`npx eslint@<version>`, no packages to install). Before calling a change done, go through
+[the checklist](CHECKLIST.md).
 
 To run your working copy in Claude Desktop, point the config at it:
 

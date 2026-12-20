@@ -72,28 +72,30 @@ function weeklyChart(periods) {
 }
 
 // Replied anchored to the baseline, the rest (no reply) on top, a surface gap between.
-function weeklyBar(p, x, width, y) {
-  const replied = p.responded;
-  const rest = p.applied - replied;
-  const g = svg("g");
+function weeklyBar(period, x, width, y) {
+  const replied = period.responded;
+  const rest = period.applied - replied;
+  const bar = svg("g");
   if (rest > 0) {
-    const yTop = y(p.applied);
-    const h = y(replied) - yTop - (replied ? GAP : 0);
-    g.append(roundTop(x, yTop, width, Math.max(h, 1), "var(--rest)"));
+    const yTop = y(period.applied);
+    const height = y(replied) - yTop - (replied ? GAP : 0);
+    bar.append(roundTop(x, yTop, width, Math.max(height, 1), "var(--rest)"));
   }
   if (replied > 0) {
     const yTop = y(replied);
-    g.append(rest > 0
+    bar.append(rest > 0
       ? svg("rect", { x, y: yTop, width, height: y(0) - yTop, fill: "var(--series-1)" })
       : roundTop(x, yTop, width, y(0) - yTop, "var(--series-1)"));
   }
-  return g;
+  return bar;
 }
 
+// A rectangle (x, y, w, h in SVG units) with its top corners rounded.
 function roundTop(x, y, w, h, fill) {
-  const r = Math.min(CORNER, w / 2, h);
-  const d = `M${x},${y + h} V${y + r} Q${x},${y} ${x + r},${y} H${x + w - r} Q${x + w},${y} ${x + w},${y + r} V${y + h} Z`;
-  return svg("path", { d, fill });
+  const radius = Math.min(CORNER, w / 2, h);
+  const path = `M${x},${y + h} V${y + radius} Q${x},${y} ${x + radius},${y} `
+    + `H${x + w - radius} Q${x + w},${y} ${x + w},${y + radius} V${y + h} Z`;
+  return svg("path", { d: path, fill });
 }
 
 // A round axis step giving at most five gridlines.
@@ -153,13 +155,13 @@ export function renderRejections(analytics) {
 export function renderStages(analytics, stages) {
   const entries = stages.filter((s) => analytics.days_in_stage[s]?.count)
     .map((s) => [s, analytics.days_in_stage[s]]);
-  const rows = entries.map(([stage, d]) => ({
-    name: label(stage), value: d.median_days, shown: `${d.median_days} d`,
-    note: `· ${plural(d.count, "move")}`,
-    tip: [`median ${d.median_days} days`, `from ${d.min_days} to ${d.max_days} days`,
-      `based on ${plural(d.count, "application")}`],
+  const rows = entries.map(([stage, days]) => ({
+    name: label(stage), value: days.median_days, shown: `${days.median_days} d`,
+    note: `· ${plural(days.count, "move")}`,
+    tip: [`median ${days.median_days} days`, `from ${days.min_days} to ${days.max_days} days`,
+      `based on ${plural(days.count, "application")}`],
   }));
   barChart("stages", "Time in each stage", "Median days before moving on", rows, "No stage changes yet",
     dataTable(["Stage", "Median days", "Min", "Max", "Based on"],
-      entries.map(([s, d]) => [label(s), d.median_days, d.min_days, d.max_days, d.count])));
+      entries.map(([s, days]) => [label(s), days.median_days, days.min_days, days.max_days, days.count])));
 }

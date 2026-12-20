@@ -10,8 +10,8 @@ from enum import StrEnum
 
 from pydantic import BaseModel, Field
 
-from .models import Application, StatusChange
-from .statuses import NO_FOLLOW_UP_STATUSES, WAITING_STATUSES, Status
+from .models import Application, Interview, StatusChange
+from .statuses import CLOSED_STATUSES, NO_FOLLOW_UP_STATUSES, WAITING_STATUSES, Status
 
 DEFAULT_FOLLOW_UP_DAYS = 7
 DEFAULT_QUIET_DAYS = 14
@@ -23,6 +23,22 @@ class Attention(StrEnum):
     NONE = "none"
     QUIET = "quiet"  # no news for a while: time for a follow-up
     STALE = "stale"  # no news for long: it may be ghosting
+
+
+def quiet_threshold(follow_up_days: int | None) -> int:
+    """Days of silence after which an application is "quiet": when a follow-up would be due,
+    and never later than "stale"."""
+    return min(follow_up_days or DEFAULT_FOLLOW_UP_DAYS, DEFAULT_QUIET_DAYS)
+
+
+def meeting_that_counts(status: Status, meeting: Interview | None) -> Interview | None:
+    """The next meeting, unless the application is out of the running and it is a leftover."""
+    return None if status in CLOSED_STATUSES else meeting
+
+
+def waiting_on_company(status: Status, *, interview_booked: bool) -> bool:
+    """The next move is the company's and no meeting is booked: the days are silence."""
+    return status in WAITING_STATUSES and not interview_booked
 
 
 def attention(
@@ -38,7 +54,7 @@ def attention(
     A booked interview is not silence, whatever the date of the last status change; the
     wishlist and closed applications wait for nobody.
     """
-    if status not in WAITING_STATUSES or interview_booked:
+    if not waiting_on_company(status, interview_booked=interview_booked):
         return Attention.NONE
     if quiet_days >= stale_after:
         return Attention.STALE
@@ -48,6 +64,8 @@ def attention(
 
 
 class QuietApplication(BaseModel):
+    """An application with the days since its last news."""
+
     application: Application
     last_activity: date = Field(
         description="Last recorded status change, or the application date if none since"
