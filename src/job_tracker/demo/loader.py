@@ -8,7 +8,7 @@ from collections.abc import Callable
 from datetime import date, datetime, time, timedelta, tzinfo
 from functools import partial
 
-from ..domain.models import NewApplication
+from ..domain.models import InterviewChanges, NewApplication, NewInterview
 from ..domain.reminders import DEFAULT_FOLLOW_UP_DAYS
 from ..services import Tracker, local_now
 from ..storage import Storage
@@ -57,18 +57,22 @@ class _Replay:
                 self._tracker.applications.change_status(app_id, status, note)
             case AddNote(text):
                 self._tracker.applications.add_note(app_id, text)
-            case Schedule(name, kind, days_ago, hour, minutes, with_whom, location):
-                scheduled = self._tracker.interviews.schedule(
-                    app_id,
-                    self.at(days_ago, hour),
-                    kind,
-                    duration_minutes=minutes,
-                    with_whom=with_whom,
-                    location=location,
-                )
-                self._meetings[name] = scheduled.interview.id
-            case Record(name, outcome, notes):
-                self._tracker.interviews.update(self._meetings[name], outcome=outcome, notes=notes)
+            case Schedule() as booking:
+                self._meetings[booking.name] = self._book(app_id, booking)
+            case Record() as record:
+                changes = InterviewChanges(outcome=record.outcome, notes=record.notes)
+                self._tracker.interviews.update(self._meetings[record.name], changes)
+
+    def _book(self, app_id: int, booking: Schedule) -> int:
+        """Schedule the meeting; returns its id, to record how it went later."""
+        new = NewInterview(
+            scheduled_at=self.at(booking.days_ago, booking.hour),
+            kind=booking.kind,
+            duration_minutes=booking.minutes,
+            with_whom=booking.with_whom,
+            location=booking.location,
+        )
+        return self._tracker.interviews.schedule(app_id, new).interview.id
 
 
 def fill_demo(storage: Storage, *, now: datetime | None = None) -> None:

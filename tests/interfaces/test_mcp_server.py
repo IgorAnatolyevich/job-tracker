@@ -196,6 +196,17 @@ def test_bulk_import_parses_allow_duplicate_and_accepts_null_tags(server: MCPSer
         ("add_note", {"application_id": 99, "text": "hi"}, "not found"),
         ("list_applications", {"limit": 0}, "limit"),
         ("daily_summary", {"quiet_days": 0}, "quiet_days"),
+        (
+            "schedule_interview",
+            {
+                "application_id": 1,
+                "scheduled_at": "2026-12-22T15:00",
+                "kind": "hr",
+                "duration_minutes": 0,
+            },
+            "duration_minutes",
+        ),
+        ("update_interview", {"interview_id": 1}, "nothing to change"),
     ],
 )
 def test_expected_failures_reach_the_client_with_a_readable_message(

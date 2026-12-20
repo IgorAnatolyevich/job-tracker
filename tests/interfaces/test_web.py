@@ -37,14 +37,14 @@ def request(
     path: str,
     *,
     method: str = "GET",
-    host: str | None = None,
     headers: dict[str, str] | None = None,
     payload: bytes = b"",
 ) -> http.client.HTTPResponse:
+    """Send exactly these headers; Host is the server's own unless given."""
     conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=10)
     conn.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
-    conn.putheader("Host", f"127.0.0.1:{srv.port}" if host is None else host)
-    for name, value in (headers or {}).items():
+    sent = {"Host": f"127.0.0.1:{srv.port}", **(headers or {})}
+    for name, value in sent.items():
         conn.putheader(name, value)
     conn.putheader("Content-Length", str(len(payload)))
     conn.endheaders(payload)
@@ -68,15 +68,17 @@ def move(
     path: str,
     data: object = None,
     *,
-    origin: str | None = "same",
-    key: str | None = "server's",
-    content_type: str = "application/json",
+    changed: dict[str, str | None] | None = None,
 ) -> http.client.HTTPResponse:
-    headers = {"Content-Type": content_type}
-    if origin is not None:
-        headers["Origin"] = f"http://127.0.0.1:{srv.port}" if origin == "same" else origin
-    if key is not None:
-        headers["X-Tracker-Token"] = srv.guard.token or "" if key == "server's" else key
+    """A write as the dashboard page sends it; ``changed`` replaces headers (None drops one)."""
+    page = {
+        "Content-Type": "application/json",
+        "Origin": f"http://127.0.0.1:{srv.port}",
+        "X-Tracker-Token": srv.guard.token or "",
+    }
+    headers = {
+        name: value for name, value in {**page, **(changed or {})}.items() if value is not None
+    }
     payload = json.dumps(data if data is not None else {}).encode()
     return request(srv, path, method="POST", headers=headers, payload=payload)
 
@@ -219,28 +221,23 @@ def test_bad_requests(server: DashboardServer, data: object, code: int) -> None:
 
 
 @pytest.mark.parametrize(
-    ("origin", "key", "content_type"),
+    "changed",
     [
-        ("https://evil.example", "server's", "application/json"),  # another site
-        (None, "server's", "application/json"),  # no Origin at all
-        ("null", "server's", "application/json"),  # sandboxed frame or file
-        ("same", None, "application/json"),  # no token: a cross-site form cannot set one
-        ("same", "guessed", "application/json"),
-        ("same", "server's", "text/plain"),  # what a cross-site form could send
-        ("same", "server's", "application/x-www-form-urlencoded"),
+        {"Origin": "https://evil.example"},  # another site
+        {"Origin": None},  # no Origin at all
+        {"Origin": "null"},  # sandboxed frame or file
+        {"X-Tracker-Token": None},  # no token: a cross-site form cannot set one
+        {"X-Tracker-Token": "guessed"},
+        {"Content-Type": "text/plain"},  # what a cross-site form could send
+        {"Content-Type": "application/x-www-form-urlencoded"},
     ],
 )
 def test_writes_only_come_from_the_dashboard_page(
-    server: DashboardServer, origin: str | None, key: str | None, content_type: str
+    server: DashboardServer, changed: dict[str, str | None]
 ) -> None:
     acme = app_id(server, "Acme")
     response = move(
-        server,
-        f"/api/applications/{acme}/status",
-        {"status": "rejected"},
-        origin=origin,
-        key=key,
-        content_type=content_type,
+        server, f"/api/applications/{acme}/status", {"status": "rejected"}, changed=changed
     )
     assert response.status in (403, 415)
     assert status_of(server, "Acme") == "applied"
@@ -260,7 +257,10 @@ def test_refusals_reach_the_client_even_with_a_body(server: DashboardServer) -> 
         assert response.status == 403
         assert request(server, "/", method="PUT", payload=payload).status == 405
         assert (
-            request(server, "/", method="POST", host="evil.example", payload=payload).status == 403
+            request(
+                server, "/", method="POST", headers={"Host": "evil.example"}, payload=payload
+            ).status
+            == 403
         )
 
 
@@ -301,13 +301,16 @@ def test_read_only_mode_refuses_every_write(storage: Storage, clock: FakeClock) 
 def test_other_host_names_are_refused_against_dns_rebinding(
     server: DashboardServer, host: str
 ) -> None:
-    response = request(server, "/api/dashboard", host=host)
+    response = request(server, "/api/dashboard", headers={"Host": host})
     assert response.status == 403
     assert b"Initech" not in body(response)
 
 
 def test_localhost_by_name_is_accepted(server: DashboardServer) -> None:
-    assert request(server, "/api/dashboard", host=f"localhost:{server.port}").status == 200
+    assert (
+        request(server, "/api/dashboard", headers={"Host": f"localhost:{server.port}"}).status
+        == 200
+    )
 
 
 def test_listens_on_the_loopback_address_only(server: DashboardServer) -> None:

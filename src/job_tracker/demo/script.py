@@ -58,6 +58,21 @@ class Schedule:
 
 
 @dataclass(frozen=True)
+class Meeting:
+    """A meeting of the story: when it was, who came, and how it went if it is over."""
+
+    name: str
+    kind: InterviewKind
+    days_ago: int
+    hour: int
+    minutes: int = 60
+    with_whom: str | None = None
+    location: str | None = None
+    outcome: InterviewOutcome | None = None
+    notes: str | None = None
+
+
+@dataclass(frozen=True)
 class Record:
     """Record how a booked meeting went."""
 
@@ -92,23 +107,21 @@ def _note(text: str) -> AddNote:
     return AddNote(text)
 
 
-def _interview(
-    name: str,
-    kind: InterviewKind,
-    days_ago: int,
-    hour: int,
-    *,
-    minutes: int = 60,
-    with_whom: str | None = None,
-    location: str | None = None,
-    outcome: InterviewOutcome | None = None,
-    notes: str | None = None,
-) -> list[Event]:
+def _interview(meeting: Meeting) -> list[Event]:
     """Schedule a meeting (two days ahead of it) and, if given, record how it went."""
-    meeting = Schedule(name, kind, days_ago, hour, minutes, with_whom, location)
-    events: list[Event] = [(days_ago + 2, 9, meeting)]
-    if outcome is not None:
-        events.append((days_ago, hour + 2, Record(name, outcome, notes)))
+    booking = Schedule(
+        meeting.name,
+        meeting.kind,
+        meeting.days_ago,
+        meeting.hour,
+        meeting.minutes,
+        meeting.with_whom,
+        meeting.location,
+    )
+    events: list[Event] = [(meeting.days_ago + 2, 9, booking)]
+    if meeting.outcome is not None:
+        record = Record(meeting.name, meeting.outcome, meeting.notes)
+        events.append((meeting.days_ago, meeting.hour + 2, record))
     return events
 
 
@@ -131,33 +144,39 @@ def script() -> list[DemoApp]:
             [
                 (30, 11, _note("Recruiter wrote back, call booked")),
                 *_interview(
-                    "globex-hr",
-                    hr,
-                    27,
-                    15,
-                    minutes=30,
-                    with_whom="Maria (recruiter)",
-                    outcome=done,
-                    notes="Salary range fits, remote two days a week",
+                    Meeting(
+                        "globex-hr",
+                        hr,
+                        27,
+                        15,
+                        minutes=30,
+                        with_whom="Maria (recruiter)",
+                        outcome=done,
+                        notes="Salary range fits, remote two days a week",
+                    )
                 ),
                 *_interview(
-                    "globex-tech",
-                    tech,
-                    20,
-                    14,
-                    minutes=90,
-                    with_whom="Anna, Tom (backend team)",
-                    outcome=done,
-                    notes="System design: payment ledger. Went well",
+                    Meeting(
+                        "globex-tech",
+                        tech,
+                        20,
+                        14,
+                        minutes=90,
+                        with_whom="Anna, Tom (backend team)",
+                        outcome=done,
+                        notes="System design: payment ledger. Went well",
+                    )
                 ),
                 *_interview(
-                    "globex-final",
-                    final,
-                    11,
-                    11,
-                    with_whom="Head of Engineering",
-                    outcome=done,
-                    notes="Team fit, questions about on-call",
+                    Meeting(
+                        "globex-final",
+                        final,
+                        11,
+                        11,
+                        with_whom="Head of Engineering",
+                        outcome=done,
+                        notes="Team fit, questions about on-call",
+                    )
                 ),
                 (3, 16, _status(Status.OFFER, "Offer received, answer by Friday")),
             ],
@@ -173,23 +192,27 @@ def script() -> list[DemoApp]:
             [
                 (18, 10, _note("Recruiter replied the same week")),
                 *_interview(
-                    "initech-hr",
-                    hr,
-                    15,
-                    16,
-                    minutes=30,
-                    with_whom="Peter (HR)",
-                    outcome=done,
-                    notes="Next: technical round with the team",
+                    Meeting(
+                        "initech-hr",
+                        hr,
+                        15,
+                        16,
+                        minutes=30,
+                        with_whom="Peter (HR)",
+                        outcome=done,
+                        notes="Next: technical round with the team",
+                    )
                 ),
                 *_interview(
-                    "initech-tech",
-                    tech,
-                    -1,
-                    15,
-                    minutes=90,
-                    with_whom="Anna, Tom (backend team)",
-                    location="https://meet.example/initech-tech",
+                    Meeting(
+                        "initech-tech",
+                        tech,
+                        -1,
+                        15,
+                        minutes=90,
+                        with_whom="Anna, Tom (backend team)",
+                        location="https://meet.example/initech-tech",
+                    )
                 ),
             ],
         ),
@@ -203,7 +226,7 @@ def script() -> list[DemoApp]:
             ["fintech"],
             [
                 (9, 12, _status(Status.SCREENING, "Recruiter reached out on LinkedIn")),
-                *_interview("contoso-hr", hr, 1, 11, minutes=30, with_whom="Recruiter"),
+                *_interview(Meeting("contoso-hr", hr, 1, 11, minutes=30, with_whom="Recruiter")),
             ],
         ),
         # Rejected after the technical round.
@@ -216,13 +239,15 @@ def script() -> list[DemoApp]:
             [],
             [
                 *_interview(
-                    "northwind-tech",
-                    tech,
-                    9,
-                    14,
-                    with_whom="Two senior engineers",
-                    outcome=done,
-                    notes="Live coding plus Kafka questions",
+                    Meeting(
+                        "northwind-tech",
+                        tech,
+                        9,
+                        14,
+                        with_whom="Two senior engineers",
+                        outcome=done,
+                        notes="Live coding plus Kafka questions",
+                    )
                 ),
                 (2, 10, _status(Status.REJECTED, "Chose a candidate with more Kafka experience")),
             ],

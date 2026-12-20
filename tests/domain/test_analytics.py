@@ -10,16 +10,16 @@ from datetime import date
 
 import pytest
 
-from job_tracker.domain.analytics import Analytics, Period, build_analytics
+from job_tracker.domain.analytics import Analytics, AnalyticsScope, Period, build_analytics
 from job_tracker.domain.statuses import Status
 
-from ..builders import UTC_PLUS_2, application, at, change
+from ..builders import application, at, change
 
 APPS = [
-    application(Status.REJECTED, app_id=1, source="linkedin", tags=["java"]),
-    application(Status.APPLIED, app_id=2, source="linkedin"),
-    application(Status.REJECTED, app_id=3, applied_on=date(2026, 12, 2)),
-    application(Status.WISHLIST, app_id=4, applied_on=None),
+    application(Status.REJECTED, id=1, source="linkedin", tags=["java"]),
+    application(Status.APPLIED, id=2, source="linkedin"),
+    application(Status.REJECTED, id=3, applied_on=date(2026, 12, 2)),
+    application(Status.WISHLIST, id=4, applied_on=None),
 ]
 HISTORY = [
     change(1, at(1, 9), None, Status.APPLIED),
@@ -32,14 +32,8 @@ HISTORY = [
 
 
 def _analytics(period: Period = Period.WEEK, applied_from: date | None = None) -> Analytics:
-    return build_analytics(
-        APPS,
-        HISTORY,
-        today=date(2026, 12, 18),
-        tz=UTC_PLUS_2,
-        period=period,
-        applied_from=applied_from,
-    )
+    scope = AnalyticsScope(period=period, applied_from=applied_from)
+    return build_analytics(APPS, HISTORY, [], now=at(18, 12), scope=scope)
 
 
 def test_totals_count_sent_applications_and_any_reply() -> None:

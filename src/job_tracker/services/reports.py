@@ -5,7 +5,7 @@ from datetime import date
 from pydantic import BaseModel, Field
 
 from ..domain import export
-from ..domain.analytics import Analytics, Period, build_analytics
+from ..domain.analytics import Analytics, AnalyticsScope, Period, build_analytics
 from ..domain.errors import InvalidInputError
 from .context import Service, localized
 
@@ -33,16 +33,12 @@ class ReportService(Service):
             period = Period(period)
         except ValueError:
             raise InvalidInputError("period must be 'week' or 'month'") from None
-        now = self._ctx.now()
         return build_analytics(
             self._storage.applications.search(limit=None),
             self._storage.history.all(),
-            today=now.date(),
-            tz=now.tzinfo,
-            period=period,
-            applied_from=applied_from,
-            applied_to=applied_to,
-            interviews=self._storage.interviews.find(),
+            self._storage.interviews.find(),
+            now=self._ctx.now(),
+            scope=AnalyticsScope(period, applied_from, applied_to),
         )
 
     @localized

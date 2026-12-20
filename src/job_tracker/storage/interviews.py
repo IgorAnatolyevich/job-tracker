@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from datetime import datetime
 
 from ..domain.errors import NotFoundError
-from ..domain.models import Interview, InterviewKind, InterviewOutcome
+from ..domain.models import Interview, InterviewKind, InterviewOutcome, NewInterview
 from .sql import Table, Where, new_id, stored, ts
 
 # Columns ``update`` may change; values are always passed as parameters.
@@ -33,18 +33,8 @@ def _to_interview(row: sqlite3.Row) -> Interview:
 class InterviewRepository(Table):
     """The interviews table."""
 
-    def add(
-        self,
-        app_id: int,
-        *,
-        scheduled_at: datetime,
-        kind: InterviewKind,
-        duration_minutes: int | None = None,
-        with_whom: str | None = None,
-        location: str | None = None,
-        notes: str | None = None,
-        now: datetime,
-    ) -> Interview:
+    def add(self, app_id: int, new: NewInterview, *, now: datetime) -> Interview:
+        """Store a new meeting of the application, as scheduled; its start must be aware."""
         stamp = ts(now)
         with self._atomic():
             self._require_application(app_id)
@@ -54,13 +44,13 @@ class InterviewRepository(Table):
                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     app_id,
-                    ts(scheduled_at),
-                    duration_minutes,
-                    stored(kind),
-                    with_whom,
-                    location,
+                    ts(new.scheduled_at),
+                    new.duration_minutes,
+                    stored(new.kind),
+                    new.with_whom,
+                    new.location,
                     stored(InterviewOutcome.SCHEDULED),
-                    notes,
+                    new.notes,
                     stamp,
                     stamp,
                 ),

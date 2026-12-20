@@ -2,11 +2,19 @@
 
 from datetime import date, datetime
 from enum import StrEnum
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .limits import MAX_NAME_LENGTH, MAX_TAG_LENGTH, MAX_TAGS, MAX_URL_LENGTH
+from .limits import (
+    MAX_INTERVIEW_FIELD_LENGTH,
+    MAX_INTERVIEW_MINUTES,
+    MAX_NAME_LENGTH,
+    MAX_NOTE_LENGTH,
+    MAX_TAG_LENGTH,
+    MAX_TAGS,
+    MAX_URL_LENGTH,
+)
 from .statuses import TERMINAL_STATUSES, Status
 from .text import norm_key
 from .urls import clean_url
@@ -173,6 +181,65 @@ class StatusChange(BaseModel):
     changed_at: datetime
     from_status: Status | None
     to_status: Status
+
+
+# The fields of a meeting, with their limits; the free-text ones treat blank as none.
+_MEETING_TEXTS = ("with_whom", "location", "notes")
+Minutes = Annotated[int, Field(ge=1, le=MAX_INTERVIEW_MINUTES)] | None
+ShortText = Annotated[str, Field(max_length=MAX_INTERVIEW_FIELD_LENGTH)] | None
+LongText = Annotated[str, Field(max_length=MAX_NOTE_LENGTH)] | None
+
+
+class NewInterview(BaseModel):
+    """Input for scheduling a meeting. Cleans and validates everything it is given.
+
+    ``scheduled_at`` without a timezone is the user's local time; the service decides it.
+    """
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid", frozen=True)
+
+    scheduled_at: datetime
+    kind: InterviewKind
+    duration_minutes: Minutes = None
+    with_whom: ShortText = None
+    location: ShortText = None
+    notes: LongText = None
+
+    @field_validator(*_MEETING_TEXTS)
+    @classmethod
+    def _blank_means_none(cls, value: str | None) -> str | None:
+        return value or None
+
+
+class InterviewChanges(BaseModel):
+    """Input for changing a meeting: only the fields given change.
+
+    A blank text is a change too: it clears the field.
+    """
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid", frozen=True)
+
+    scheduled_at: datetime | None = None
+    kind: InterviewKind | None = None
+    duration_minutes: Minutes = None
+    with_whom: ShortText = None
+    location: ShortText = None
+    outcome: InterviewOutcome | None = None
+    notes: LongText = None
+
+    @model_validator(mode="after")
+    def _something_changes(self) -> "InterviewChanges":
+        if not self.changes():
+            raise ValueError("nothing to change: give at least one field")
+        return self
+
+    def changes(self) -> dict[str, object]:
+        """The fields to change, by name; a cleared text is None."""
+        return {
+            name: (value or None) if name in _MEETING_TEXTS else value
+            for name, value in self
+            if value is not None
+        }
 
 
 class Interview(BaseModel):

@@ -1,6 +1,6 @@
 """The database schema, as numbered migrations. Never edit one that has shipped: add a new one.
 
-Each migration is SQL, or a function for changes SQL cannot express. ``Database`` applies the
+Each migration is SQL, or a function for changes SQL cannot express. ``migrate`` applies the
 missing ones in order and records the count in ``PRAGMA user_version``.
 """
 
@@ -9,6 +9,11 @@ from collections.abc import Callable
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 Migration = str | Callable[[sqlite3.Connection], None]
+
+
+class SchemaTooNewError(RuntimeError):
+    """The database was written by a newer version of job-tracker."""
+
 
 # -- migration 4: URL cleaning as it was when the migration shipped ---------------------------
 # A frozen copy, not an import of domain.urls: a migration must do the same thing on every
@@ -159,3 +164,47 @@ MIGRATIONS: tuple[Migration, ...] = (
 )
 
 SCHEMA_VERSION = len(MIGRATIONS)
+
+
+def migrate(conn: sqlite3.Connection) -> None:
+    """Apply the migrations the database is missing, each in its own transaction.
+
+    Safe against another process migrating the same file at the same time.
+    """
+    latest = len(MIGRATIONS)
+    current = _user_version(conn)
+    if current > latest:
+        raise SchemaTooNewError(
+            f"database schema version {current} is newer than this program supports "
+            f"({latest}); upgrade job-tracker"
+        )
+    for version in range(current + 1, latest + 1):
+        _apply(conn, version, MIGRATIONS[version - 1])
+
+
+def _user_version(conn: sqlite3.Connection) -> int:
+    return int(conn.execute("PRAGMA user_version").fetchone()[0])
+
+
+def _apply(conn: sqlite3.Connection, version: int, migration: Migration) -> None:
+    """Run one migration; the change and the version bump commit together or not at all."""
+    try:
+        if isinstance(migration, str):
+            # executescript commits any open transaction, so the script carries its own
+            # BEGIN and COMMIT.
+            conn.executescript(
+                f"BEGIN IMMEDIATE;\n{migration}\nPRAGMA user_version = {version};\nCOMMIT;"
+            )
+            return
+        conn.execute("BEGIN IMMEDIATE")
+        if _user_version(conn) >= version:
+            conn.execute("ROLLBACK")
+            return  # another process applied it while we waited
+        migration(conn)
+        conn.execute(f"PRAGMA user_version = {version}")
+        conn.execute("COMMIT")
+    except sqlite3.Error:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        if _user_version(conn) < version:
+            raise  # not applied by another process meanwhile: a real failure

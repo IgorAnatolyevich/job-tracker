@@ -7,7 +7,10 @@ eye, and anything new it finds becomes a point here, or better, a test.
 ## Checked by CI
 
 - [ ] `uv run pytest`: every test passes, on Linux and Windows.
-- [ ] `uv run ruff check .` and `uv run ruff format --check .`: no findings.
+- [ ] `uv run ruff check .` and `uv run ruff format --check .`: no findings. This includes
+      the size limits: at most 5 parameters, 12 branches, 50 statements and 6 returns per
+      function, complexity 10. Only MCP tools may take more parameters: theirs are the
+      fields the model sees.
 - [ ] `uv run mypy`: no findings (strict).
 - [ ] ESLint over `web/static/js`: no findings.
 - [ ] Prettier over the page (`js`, `css`, `html`): formatted.
@@ -18,6 +21,7 @@ eye, and anything new it finds becomes a point here, or better, a test.
   - every top-level module has layer rules;
   - every module and class has a docstring;
   - no function is longer than 40 lines (the demo's data excepted);
+  - no class has more than 20 public methods;
   - no private name (`_name`) is imported from another module.
 - [ ] Every public service method returns local time (`@localized`, checked by a test).
 - [ ] `tests/test_docs.py`: the reference names every tool, option, setting and module, and
@@ -43,6 +47,11 @@ Code:
 - [ ] A docstring says what the thing is for, not only that it exists; names say what a
       thing is (no one-letter names outside short lambdas, loops and x/y geometry).
 - [ ] A long function is split by meaning, not just to get under the limit.
+- [ ] Data that travels together through the layers is one model (`NewApplication`,
+      `NewInterview`, `InterviewChanges`), validated once where it is made, not a list of
+      loose arguments passed down and checked again.
+- [ ] A class has one job: a repository is one table, a service one area, a tool group the
+      tools of that area.
 - [ ] A bulk edit (rename, search and replace) is read back before it is committed.
 
 Docs and release:

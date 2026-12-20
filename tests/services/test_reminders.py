@@ -14,7 +14,7 @@ from job_tracker.domain.statuses import Status
 from job_tracker.services import Tracker
 from job_tracker.storage import Storage
 
-from ..builders import UTC_PLUS_2, FakeClock, add, applied
+from ..builders import UTC_PLUS_2, FakeClock, add, applied, schedule_interview
 
 
 def _quiet_names(tracker: Tracker) -> list[str]:
@@ -320,8 +320,8 @@ def test_a_meeting_under_way_still_counts_as_booked(tracker: Tracker, clock: Fak
     from job_tracker.domain.models import InterviewKind
 
     app = add(tracker, "Acme", applied_on=date(2026, 11, 1))
-    tracker.interviews.schedule(
-        app.id, datetime(2026, 12, 18, 13, 0), InterviewKind.TECHNICAL, duration_minutes=90
+    schedule_interview(
+        tracker, app.id, datetime(2026, 12, 18, 13, 0), InterviewKind.TECHNICAL, duration_minutes=90
     )
     clock.advance(hours=1, minutes=30)  # 13:30, half way through
     item = tracker.reminders.board().items[0]
@@ -337,7 +337,7 @@ def test_a_closed_application_shows_no_meeting(tracker: Tracker) -> None:
     from job_tracker.domain.models import InterviewKind
 
     app = add(tracker, "Acme", applied_on=date(2026, 12, 10))
-    tracker.interviews.schedule(app.id, datetime(2026, 12, 21, 10, 0), InterviewKind.HR)
+    schedule_interview(tracker, app.id, datetime(2026, 12, 21, 10, 0), InterviewKind.HR)
     tracker.applications.change_status(app.id, Status.REJECTED)
     item = tracker.reminders.board().items[0]
     assert item.next_interview is None and item.waiting is False

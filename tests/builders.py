@@ -10,14 +10,17 @@ from job_tracker.domain.models import (
     Application,
     ApplicationDraft,
     Interview,
+    InterviewChanges,
     InterviewKind,
     InterviewOutcome,
     NewApplication,
+    NewInterview,
     PostingStatus,
     StatusChange,
 )
 from job_tracker.domain.statuses import Status
 from job_tracker.services import Tracker
+from job_tracker.services.interviews import ScheduledInterview
 
 UTC_PLUS_2 = timezone(timedelta(hours=2))
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC_PLUS_2)
@@ -47,30 +50,30 @@ def application(
     follow_up_on: date | None = None,
     *,
     auto: bool = False,
-    app_id: int = 1,
-    company: str = "Acme",
-    applied_on: date | None = date(2026, 12, 1),
-    source: str | None = None,
-    tags: list[str] | None = None,
+    **fields: object,
 ) -> Application:
-    """An application as storage returns it, for the pure domain rules; sent on 1 December."""
+    """An application as storage returns it, for the pure domain rules; sent on 1 December.
+
+    ``fields`` replaces any other field, e.g. ``id``, ``company`` or ``tags``.
+    """
     stamp = datetime(2026, 12, 1, 9, 0, tzinfo=UTC_PLUS_2)
-    return Application(
-        id=app_id,
-        company=company,
+    base = Application(
+        id=1,
+        company="Acme",
         role="Dev",
         url=None,
-        source=source,
-        applied_on=applied_on,
+        source=None,
+        applied_on=date(2026, 12, 1),
         status=status,
         posting_status=PostingStatus.UNKNOWN,
         last_checked=None,
         follow_up_on=follow_up_on,
         follow_up_auto=auto,
-        tags=tags or [],
+        tags=[],
         created_at=stamp,
         updated_at=stamp,
     )
+    return base.model_validate(base.model_dump() | fields)
 
 
 def change(
@@ -130,3 +133,16 @@ def draft(
     """A ready-to-store draft, decided by the domain as the service would."""
     new = NewApplication(company=company, role=role, **fields)
     return draft_application(new, today=NOW.date(), follow_up_days=None)
+
+
+def schedule_interview(
+    tracker: Tracker, app_id: int, starts: datetime, kind: InterviewKind, **fields: object
+) -> ScheduledInterview:
+    """A meeting booked through the service, as the tool would."""
+    new = NewInterview.model_validate({"scheduled_at": starts, "kind": kind, **fields})
+    return tracker.interviews.schedule(app_id, new)
+
+
+def update_interview(tracker: Tracker, interview_id: int, **fields: object) -> Interview:
+    """A meeting changed through the service, as the tool would."""
+    return tracker.interviews.update(interview_id, InterviewChanges.model_validate(fields))

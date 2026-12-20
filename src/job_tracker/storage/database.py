@@ -1,4 +1,5 @@
-"""The SQLite connection: opening the file, transactions, migrations.
+"""The SQLite connection: opening the file and transactions; the schema is brought up to
+date on opening (see ``migrations``).
 
 Concurrency: one connection per Database, guarded by a re-entrant lock (the MCP SDK calls sync
 tools from worker threads). Writes run in ``BEGIN IMMEDIATE`` transactions, which also
@@ -18,10 +19,6 @@ from . import migrations
 DEFAULT_BUSY_TIMEOUT = 10.0
 
 
-class SchemaTooNewError(RuntimeError):
-    """The database was written by a newer version of job-tracker."""
-
-
 def _create_private(db: Path) -> None:
     """Create the database's folder and file readable by the owner only, if they are new.
 
@@ -37,7 +34,7 @@ def _create_private(db: Path) -> None:
 
 
 class Database:
-    """One SQLite connection, migrated to the current schema, with nested transactions."""
+    """One SQLite connection, brought to the current schema on opening; nested transactions."""
 
     def __init__(
         self, path: str | Path = ":memory:", *, busy_timeout: float = DEFAULT_BUSY_TIMEOUT
@@ -58,7 +55,8 @@ class Database:
             self._depth = 0  # nesting level of atomic() blocks
             if target != ":memory:":
                 self._enable_wal()
-            self._migrate()
+            with self.lock:
+                migrations.migrate(self.conn)
         except BaseException:
             self.conn.close()  # do not leave the file open behind a failed constructor
             raise
@@ -104,42 +102,3 @@ class Database:
                 if outermost and self.conn.in_transaction:
                     self.conn.execute("ROLLBACK")
                 raise
-
-    def _user_version(self) -> int:
-        return int(self.conn.execute("PRAGMA user_version").fetchone()[0])
-
-    def _migrate(self) -> None:
-        steps = migrations.MIGRATIONS
-        latest = len(steps)
-        with self.lock:
-            current = self._user_version()
-            if current > latest:
-                raise SchemaTooNewError(
-                    f"database schema version {current} is newer than this program supports "
-                    f"({latest}); upgrade job-tracker"
-                )
-            for version in range(current + 1, latest + 1):
-                self._apply(version, steps[version - 1])
-
-    def _apply(self, version: int, migration: migrations.Migration) -> None:
-        """Run one migration; the change and the version bump commit together or not at all."""
-        try:
-            if isinstance(migration, str):
-                # executescript commits any open transaction, so the script carries its own
-                # BEGIN and COMMIT.
-                self.conn.executescript(
-                    f"BEGIN IMMEDIATE;\n{migration}\nPRAGMA user_version = {version};\nCOMMIT;"
-                )
-                return
-            self.conn.execute("BEGIN IMMEDIATE")
-            if self._user_version() >= version:
-                self.conn.execute("ROLLBACK")
-                return  # another process applied it while we waited
-            migration(self.conn)
-            self.conn.execute(f"PRAGMA user_version = {version}")
-            self.conn.execute("COMMIT")
-        except sqlite3.Error:
-            if self.conn.in_transaction:
-                self.conn.execute("ROLLBACK")
-            if self._user_version() < version:
-                raise  # not applied by another process meanwhile: a real failure

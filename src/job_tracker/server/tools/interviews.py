@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any
 
-from ...domain.models import InterviewKind, InterviewOutcome
+from ...domain.models import InterviewChanges, InterviewKind, InterviewOutcome, NewInterview
 from ...services.interviews import InterviewService
 from ...services.limits import DEFAULT_UPCOMING_DAYS
 from .base import ToolSet, dump
@@ -34,16 +34,15 @@ class InterviewTools(ToolSet):
         technical, take_home or final -> interview. A follow-up is planned some days after
         the meeting unless the user set one by hand.
         """
-        scheduled = self._interviews.schedule(
-            application_id,
-            scheduled_at,
-            kind,
+        new = NewInterview(
+            scheduled_at=scheduled_at,
+            kind=kind,
             duration_minutes=duration_minutes,
             with_whom=with_whom,
             location=location,
             notes=notes,
         )
-        return dump(scheduled)
+        return dump(self._interviews.schedule(application_id, new))
 
     def update_interview(
         self,
@@ -63,18 +62,16 @@ class InterviewTools(ToolSet):
         or scheduled again. The application's status is not changed here: after the result
         comes, use update_status (e.g. to offer or rejected).
         """
-        return dump(
-            self._interviews.update(
-                interview_id,
-                scheduled_at=scheduled_at,
-                kind=kind,
-                duration_minutes=duration_minutes,
-                with_whom=with_whom,
-                location=location,
-                outcome=outcome,
-                notes=notes,
-            )
+        changes = InterviewChanges(
+            scheduled_at=scheduled_at,
+            kind=kind,
+            duration_minutes=duration_minutes,
+            with_whom=with_whom,
+            location=location,
+            outcome=outcome,
+            notes=notes,
         )
+        return dump(self._interviews.update(interview_id, changes))
 
     def upcoming_interviews(self, days: int = DEFAULT_UPCOMING_DAYS) -> list[dict[str, Any]]:
         """Scheduled interviews from today through the next N days, earliest first, with the

@@ -1,11 +1,22 @@
-"""The input model: defaults, cleaning and validation of a new application."""
+"""The input models: defaults, cleaning and validation of a new application and a meeting."""
 
 from datetime import date
 
 import pytest
 from pydantic import ValidationError
 
-from job_tracker.domain.models import ImportItem, NewApplication
+from job_tracker.domain.limits import (
+    MAX_INTERVIEW_FIELD_LENGTH,
+    MAX_INTERVIEW_MINUTES,
+    MAX_NOTE_LENGTH,
+)
+from job_tracker.domain.models import (
+    ImportItem,
+    InterviewChanges,
+    InterviewOutcome,
+    NewApplication,
+    NewInterview,
+)
 from job_tracker.domain.statuses import Status
 
 
@@ -85,3 +96,37 @@ def test_import_item_carries_its_duplicate_flag_separately() -> None:
     new = item.to_new_application()
     assert type(new) is NewApplication
     assert new.resolved_status is Status.WISHLIST
+
+
+def _meeting(**fields: object) -> NewInterview:
+    return NewInterview.model_validate({"scheduled_at": "2026-12-22T15:00", "kind": "hr", **fields})
+
+
+def test_a_new_meeting_strips_its_texts_and_blank_means_none() -> None:
+    meeting = _meeting(with_whom="  Anna ", location="   ")
+    assert (meeting.with_whom, meeting.location, meeting.notes) == ("Anna", None, None)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"duration_minutes": 0},
+        {"duration_minutes": MAX_INTERVIEW_MINUTES + 1},
+        {"with_whom": "x" * (MAX_INTERVIEW_FIELD_LENGTH + 1)},
+        {"notes": "x" * (MAX_NOTE_LENGTH + 1)},
+        {"salary": "secret"},
+    ],
+)
+def test_a_new_meeting_refuses_what_does_not_fit(fields: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        _meeting(**fields)
+
+
+def test_changes_list_only_what_is_given_and_a_blank_text_clears() -> None:
+    changes = InterviewChanges(location="  ", outcome=InterviewOutcome.COMPLETED)
+    assert changes.changes() == {"location": None, "outcome": InterviewOutcome.COMPLETED}
+
+
+def test_changes_need_something_to_change() -> None:
+    with pytest.raises(ValidationError, match="nothing to change"):
+        InterviewChanges()

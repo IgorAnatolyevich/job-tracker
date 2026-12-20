@@ -7,7 +7,6 @@ import pytest
 
 from job_tracker.domain import interviews
 from job_tracker.domain.errors import InvalidInputError, NotAllowedError
-from job_tracker.domain.limits import MAX_INTERVIEW_MINUTES
 from job_tracker.domain.models import Application, Interview, InterviewKind, InterviewOutcome
 from job_tracker.domain.statuses import Status
 
@@ -74,14 +73,6 @@ def test_only_finished_scheduled_meetings_need_an_outcome() -> None:
     under_way = interview(at(18, 11, 30))
     recorded = interview(at(17), outcome=InterviewOutcome.COMPLETED)
     assert interviews.needing_outcome([over, under_way, recorded], now) == [over]
-
-
-def test_a_meeting_lasts_between_a_minute_and_a_day() -> None:
-    interviews.check_duration(None)
-    interviews.check_duration(45)
-    for minutes in (0, MAX_INTERVIEW_MINUTES + 1):
-        with pytest.raises(InvalidInputError, match="duration_minutes"):
-            interviews.check_duration(minutes)
 
 
 def test_a_finished_application_gets_no_new_meetings() -> None:

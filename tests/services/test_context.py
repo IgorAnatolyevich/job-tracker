@@ -5,7 +5,7 @@ from datetime import datetime
 from job_tracker.domain.statuses import Status
 from job_tracker.services import Tracker
 
-from ..builders import UTC_PLUS_2, applied
+from ..builders import UTC_PLUS_2, applied, schedule_interview
 
 
 def test_every_public_service_method_returns_local_times(tracker: Tracker) -> None:
@@ -27,7 +27,7 @@ def test_all_times_in_a_reply_are_in_the_users_timezone(tracker: Tracker) -> Non
     app = applied(tracker, "Acme")
     tracker.applications.add_note(app.id, "called them")
     tracker.applications.change_status(app.id, Status.SCREENING)
-    tracker.interviews.schedule(app.id, datetime(2026, 12, 21, 10, 0), InterviewKind.HR)
+    schedule_interview(tracker, app.id, datetime(2026, 12, 21, 10, 0), InterviewKind.HR)
     details = tracker.applications.details(app.id)
     stamps = [
         details.application.created_at,

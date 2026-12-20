@@ -4,8 +4,7 @@ The repositories, one per table, store and find what they are given; deciding th
 (keys, sources, defaults, which change is allowed) is the services' job.
 """
 
-from .database import SchemaTooNewError
-from .migrations import SCHEMA_VERSION
+from .migrations import SCHEMA_VERSION, SchemaTooNewError
 from .store import Storage
 
 __all__ = ["SCHEMA_VERSION", "SchemaTooNewError", "Storage"]

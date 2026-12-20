@@ -5,16 +5,21 @@ A meeting can move its application forward and replan its follow-up; both go thr
 """
 
 from collections.abc import Sequence
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from pydantic import BaseModel, Field
 
 from ..domain import interviews
 from ..domain.errors import InvalidInputError
-from ..domain.limits import MAX_INTERVIEW_FIELD_LENGTH, MAX_INTERVIEW_MINUTES, MAX_NOTE_LENGTH
-from ..domain.models import Application, Interview, InterviewKind, InterviewOutcome
+from ..domain.limits import MAX_INTERVIEW_MINUTES
+from ..domain.models import (
+    Application,
+    Interview,
+    InterviewChanges,
+    InterviewOutcome,
+    NewInterview,
+)
 from ..domain.statuses import Status
-from ..domain.text import clean_text
 from .applications import ApplicationService
 from .context import Service, ServiceContext, localized
 from .limits import DEFAULT_UPCOMING_DAYS, MAX_UPCOMING_DAYS
@@ -36,16 +41,6 @@ class ScheduledInterview(BaseModel):
     application: Application = Field(description="The application, after any status change")
 
 
-def _cleaned_texts(**values: str | None) -> dict[str, str | None]:
-    """The free-text fields of a meeting, checked and trimmed; notes may be longer."""
-    return {
-        name: clean_text(
-            value, name, MAX_NOTE_LENGTH if name == "notes" else MAX_INTERVIEW_FIELD_LENGTH
-        )
-        for name, value in values.items()
-    }
-
-
 class InterviewService(Service):
     """Meetings: scheduling, recording how they went, what is coming up."""
 
@@ -54,36 +49,18 @@ class InterviewService(Service):
         self._applications = applications
 
     @localized
-    def schedule(
-        self,
-        app_id: int,
-        scheduled_at: datetime,
-        kind: InterviewKind,
-        *,
-        duration_minutes: int | None = None,
-        with_whom: str | None = None,
-        location: str | None = None,
-        notes: str | None = None,
-    ) -> ScheduledInterview:
+    def schedule(self, app_id: int, new: NewInterview) -> ScheduledInterview:
         """Add a meeting to an application.
 
         A meeting proves how far the application got: an HR call moves it to screening, any
         other named round to interview (only ever forward). After the meeting the next move
         is the company's, so an automatic follow-up is planned for some days after it.
         """
-        interviews.check_duration(duration_minutes)
-        texts = _cleaned_texts(with_whom=with_whom, location=location, notes=notes)
+        new = new.model_copy(update={"scheduled_at": self._ctx.aware(new.scheduled_at)})
         with self._storage.atomic():
             app = self._storage.applications.get(app_id)
             interviews.check_can_schedule(app)
-            interview = self._storage.interviews.add(
-                app_id,
-                scheduled_at=self._ctx.aware(scheduled_at),
-                kind=kind,
-                duration_minutes=duration_minutes,
-                now=self._ctx.now(),
-                **texts,
-            )
+            interview = self._storage.interviews.add(app_id, new, now=self._ctx.now())
             # the follow-up counts days from the meeting's local date
             app = self._move_on_after(app, self._ctx.localize(interview))
             return ScheduledInterview(interview=interview, application=app)
@@ -101,46 +78,21 @@ class InterviewService(Service):
         return app
 
     @localized
-    def update(
-        self,
-        interview_id: int,
-        *,
-        scheduled_at: datetime | None = None,
-        kind: InterviewKind | None = None,
-        duration_minutes: int | None = None,
-        with_whom: str | None = None,
-        location: str | None = None,
-        outcome: InterviewOutcome | None = None,
-        notes: str | None = None,
-    ) -> Interview:
+    def update(self, interview_id: int, changes: InterviewChanges) -> Interview:
         """Reschedule a meeting, fix its details, or record how it went.
 
         Only the fields given change. A meeting can be marked completed once it has started.
         """
-        interviews.check_duration(duration_minutes)
-        starts = self._ctx.aware(scheduled_at) if scheduled_at is not None else None
-        fields = {
-            "scheduled_at": starts,
-            "kind": kind,
-            "duration_minutes": duration_minutes,
-            "outcome": outcome,
-        }
-        texts = {"with_whom": with_whom, "location": location, "notes": notes}
-        changes: dict[str, object] = {
-            name: value for name, value in fields.items() if value is not None
-        }
-        # A blank text is a change too: it clears the field.
-        changes |= _cleaned_texts(
-            **{name: text for name, text in texts.items() if text is not None}
-        )
-        if not changes:
-            raise InvalidInputError("nothing to change: give at least one field")
+        fields = changes.changes()
+        starts = None
+        if changes.scheduled_at is not None:
+            fields["scheduled_at"] = starts = self._ctx.aware(changes.scheduled_at)
         with self._storage.atomic():
             now = self._ctx.now()
-            if outcome is InterviewOutcome.COMPLETED:
+            if changes.outcome is InterviewOutcome.COMPLETED:
                 current = self._storage.interviews.get(interview_id)
                 interviews.check_can_complete(starts or current.scheduled_at, now)
-            return self._storage.interviews.update(interview_id, changes, now=now)
+            return self._storage.interviews.update(interview_id, fields, now=now)
 
     @localized
     def upcoming(self, days: int = DEFAULT_UPCOMING_DAYS) -> list[InterviewWithApplication]:

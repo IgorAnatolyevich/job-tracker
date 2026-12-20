@@ -14,7 +14,7 @@ from job_tracker.domain.models import InterviewKind, NewApplication
 from job_tracker.domain.statuses import Status
 from job_tracker.services import Tracker
 
-from ..builders import UTC_PLUS_2, FakeClock, add, applied
+from ..builders import UTC_PLUS_2, FakeClock, add, applied, schedule_interview
 
 
 def on(clock: FakeClock, day: int, month: int = 12) -> None:
@@ -180,8 +180,12 @@ def test_export_has_both_tables_named_by_date(tracker: Tracker) -> None:
     app = tracker.applications.add(
         NewApplication(company="Ёлка", role="Dev", applied_on=date(2026, 12, 10), tags=["a", "b"])
     )
-    tracker.interviews.schedule(
-        app.id, datetime(2026, 12, 22, 15, 0, tzinfo=UTC_PLUS_2), InterviewKind.HR, with_whom="Анна"
+    schedule_interview(
+        tracker,
+        app.id,
+        datetime(2026, 12, 22, 15, 0, tzinfo=UTC_PLUS_2),
+        InterviewKind.HR,
+        with_whom="Анна",
     )
     files = tracker.reports.export_csv().files
     assert list(files) == ["applications-2026-12-18.csv", "interviews-2026-12-18.csv"]

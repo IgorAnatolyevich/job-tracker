@@ -169,6 +169,25 @@ def test_functions_are_short_enough_to_read_at_once() -> None:
     assert long == []
 
 
+# pylint's limit for a class's public methods; a class past it does too many things.
+MAX_PUBLIC_METHODS = 20
+
+
+def test_no_class_does_too_many_things() -> None:
+    crowded = []
+    for path in sorted(PACKAGE.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ClassDef):
+                public = [
+                    item.name
+                    for item in node.body
+                    if isinstance(item, ast.FunctionDef) and not item.name.startswith("_")
+                ]
+                if len(public) > MAX_PUBLIC_METHODS:
+                    crowded.append(f"{path.relative_to(PACKAGE)}: {node.name} ({len(public)})")
+    assert crowded == []
+
+
 def test_no_private_name_is_imported_from_another_module() -> None:
     found = [
         f"{path.relative_to(PACKAGE)} imports {alias.name} from {node.module}"

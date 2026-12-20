@@ -14,6 +14,7 @@ happened. Two consequences:
 
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, tzinfo
 from enum import StrEnum
 from itertools import pairwise
@@ -34,6 +35,15 @@ class Period(StrEnum):
 
     WEEK = "week"
     MONTH = "month"
+
+
+@dataclass(frozen=True)
+class AnalyticsScope:
+    """Which sent applications to count, and how to group them in time."""
+
+    period: Period = Period.WEEK
+    applied_from: date | None = None
+    applied_to: date | None = None
 
 
 class GroupStats(BaseModel):
@@ -246,22 +256,20 @@ def _interviews_held(
 def build_analytics(
     apps: Sequence[Application],
     history: Sequence[StatusChange],
+    interviews: Sequence[Interview],
     *,
-    today: date,
-    tz: tzinfo | None,
-    period: Period = Period.WEEK,
-    applied_from: date | None = None,
-    applied_to: date | None = None,
-    interviews: Sequence[Interview] = (),
+    now: datetime,
+    scope: AnalyticsScope = AnalyticsScope(),
 ) -> Analytics:
-    sent = _sent_between(apps, applied_from, applied_to)
-    calc = _Calculator(sent, history, tz)
-    by_period = _buckets(sent, lambda app: [_period_key(app, period)])
+    """The whole report, over the applications ``scope`` selects, as of ``now``."""
+    sent = _sent_between(apps, scope.applied_from, scope.applied_to)
+    calc = _Calculator(sent, history, now.tzinfo)
+    by_period = _buckets(sent, lambda app: [_period_key(app, scope.period)])
     first_replies = (calc.first_response_days(app) for app in sent)
     return Analytics(
-        applied_from=applied_from,
-        applied_to=applied_to,
-        period=period,
+        applied_from=scope.applied_from,
+        applied_to=scope.applied_to,
+        period=scope.period,
         total=calc.group("total", sent),
         by_status=_by_status(sent),
         wishlist=sum(1 for app in apps if app.status is Status.WISHLIST),
@@ -270,7 +278,7 @@ def build_analytics(
         by_period=[calc.group(key, by_period[key]) for key in sorted(by_period)],
         first_response_days=_durations(days for days in first_replies if days is not None),
         days_in_stage=calc.days_in_stage(sent),
-        awaiting_reply=_durations(_waiting_days(sent, today)),
+        awaiting_reply=_durations(_waiting_days(sent, now.date())),
         rejections_by_stage=calc.rejections_by_stage(sent),
         interviews_held=_interviews_held(sent, interviews),
     )

@@ -143,12 +143,12 @@ job_tracker/
     notes.py           Notes.
     interviews.py      Interviews.
     sql.py             Value conversions and WHERE clauses the repositories share.
-    database.py        The connection, transactions, applying migrations.
-    migrations.py      The schema as numbered migrations, frozen once shipped.
+    database.py        The connection and transactions.
+    migrations.py      The schema as numbered migrations, frozen once shipped, and applying them.
   domain/            The rules, as plain data in, data out. No SQLite, files or MCP.
     statuses.py        Statuses, the groups the rules use, the order of the process,
                        the transition table.
-    models.py          Pydantic models and the validation of a new application.
+    models.py          Pydantic models and the validation of new applications and meetings.
     limits.py          Limits of the data: text lengths, tags, meeting length.
     text.py            Comparable keys of names; checks of notes and short fields.
     applications.py    Defaults of a new application, what a move sets, follow-ups, undo.

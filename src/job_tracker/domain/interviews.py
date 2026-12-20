@@ -6,7 +6,6 @@ from collections.abc import Iterable
 from datetime import date, datetime, timedelta
 
 from .errors import InvalidInputError, NotAllowedError
-from .limits import MAX_INTERVIEW_MINUTES
 from .models import Application, Interview, InterviewKind, InterviewOutcome
 from .statuses import PROCESS, TERMINAL_STATUSES, TRANSITIONS, Status
 
@@ -24,11 +23,6 @@ _KIND_STAGE = {
 
 # Assumed length when none is given, to tell whether a meeting is over.
 DEFAULT_DURATION = timedelta(hours=1)
-
-
-def check_duration(minutes: int | None) -> None:
-    if minutes is not None and not 1 <= minutes <= MAX_INTERVIEW_MINUTES:
-        raise InvalidInputError(f"duration_minutes must be between 1 and {MAX_INTERVIEW_MINUTES}")
 
 
 def check_can_schedule(app: Application) -> None:

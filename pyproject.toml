@@ -50,11 +50,17 @@ line-length = 100
 target-version = "py313"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM", "S", "RUF"]
+select = [
+    "E", "F", "I", "UP", "B", "SIM", "S", "RUF",
+    # Size and complexity, at pylint's and mccabe's usual limits: no oversized functions.
+    "C901", "PLR0911", "PLR0912", "PLR0913", "PLR0915",
+]
 allowed-confusables = ["е"]  # Cyrillic 'е' on purpose: 'ё' is folded into it
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101"]  # pytest uses plain asserts
+# An MCP tool's parameters are the arguments the model sees: they stay flat, one per field.
+"src/job_tracker/server/tools/*.py" = ["PLR0913"]
 
 [tool.mypy]
 strict = true
