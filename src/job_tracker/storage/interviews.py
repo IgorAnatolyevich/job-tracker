@@ -5,13 +5,14 @@ from collections.abc import Sequence
 from datetime import datetime
 
 from ..domain.errors import NotFoundError
-from ..domain.models import Interview, InterviewKind, InterviewOutcome, NewInterview
-from .sql import Table, Where, new_id, stored, ts
-
-# Columns ``update`` may change; values are always passed as parameters.
-_CHANGEABLE = frozenset(
-    {"scheduled_at", "duration_minutes", "kind", "with_whom", "location", "outcome", "notes"}
+from ..domain.models import (
+    Interview,
+    InterviewChanges,
+    InterviewKind,
+    InterviewOutcome,
+    NewInterview,
 )
+from .sql import Table, Where, new_id, stored, ts
 
 
 def _to_interview(row: sqlite3.Row) -> Interview:
@@ -57,16 +58,15 @@ class InterviewRepository(Table):
             )
             return self.get(new_id(cursor))
 
-    def update(self, interview_id: int, changes: dict[str, object], *, now: datetime) -> Interview:
-        """Change the given fields. Datetimes and enums are converted for storage."""
-        unknown = set(changes) - _CHANGEABLE
-        if unknown:
-            raise ValueError(f"not interview fields: {sorted(unknown)}")
-        assignments = ", ".join(f"{name} = ?" for name in changes)
-        values = [stored(value) for value in changes.values()]
+    def update(self, interview_id: int, changes: InterviewChanges, *, now: datetime) -> Interview:
+        """Store the fields the changes give; a new start must be aware."""
+        fields = changes.changes()
+        # Column names are the model's field names, never input; values are parameters.
+        assignments = ", ".join(f"{name} = ?" for name in fields)
+        values = [stored(value) for value in fields.values()]
         with self._atomic():
             cursor = self._conn.execute(
-                f"UPDATE interviews SET {assignments}, updated_at = ? WHERE id = ?",  # noqa: S608
+                f"UPDATE interviews SET {assignments}, updated_at = ? WHERE id = ?",
                 (*values, ts(now), interview_id),
             )
             if cursor.rowcount == 0:
@@ -100,7 +100,7 @@ class InterviewRepository(Table):
                 return []
             where.one_of("outcome", [o.value for o in outcomes])
         rows = self._rows(
-            f"SELECT * FROM interviews {where} ORDER BY scheduled_at, id",  # noqa: S608
+            f"SELECT * FROM interviews {where} ORDER BY scheduled_at, id",
             where.params,
         )
         return [_to_interview(r) for r in rows]

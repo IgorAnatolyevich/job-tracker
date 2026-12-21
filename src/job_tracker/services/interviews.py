@@ -83,16 +83,15 @@ class InterviewService(Service):
 
         Only the fields given change. A meeting can be marked completed once it has started.
         """
-        fields = changes.changes()
-        starts = None
         if changes.scheduled_at is not None:
-            fields["scheduled_at"] = starts = self._ctx.aware(changes.scheduled_at)
+            aware = self._ctx.aware(changes.scheduled_at)
+            changes = changes.model_copy(update={"scheduled_at": aware})
         with self._storage.atomic():
             now = self._ctx.now()
             if changes.outcome is InterviewOutcome.COMPLETED:
                 current = self._storage.interviews.get(interview_id)
-                interviews.check_can_complete(starts or current.scheduled_at, now)
-            return self._storage.interviews.update(interview_id, fields, now=now)
+                interviews.check_can_complete(changes.scheduled_at or current.scheduled_at, now)
+            return self._storage.interviews.update(interview_id, changes, now=now)
 
     @localized
     def upcoming(self, days: int = DEFAULT_UPCOMING_DAYS) -> list[InterviewWithApplication]:

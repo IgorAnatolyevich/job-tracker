@@ -29,9 +29,12 @@ DESCRIPTION_VALUES = {
 }
 
 
-def build_server(tracker: Tracker, *, export_dir: Path, notice: str | None = None) -> MCPServer:
-    """``notice``: a line added to the instructions, e.g. that the data is a demo."""
-    server = MCPServer(SERVER_NAME, instructions=with_notice(notice))
+def build_server(
+    tracker: Tracker, *, export_dir: Path, version: str = "", notice: str | None = None
+) -> MCPServer:
+    """``version`` is reported to clients; ``notice`` is a line added to the instructions,
+    e.g. that the data is a demo."""
+    server = MCPServer(SERVER_NAME, version=version, instructions=with_notice(notice))
     for tool in _tools(_tool_sets(tracker, export_dir)):
         server.tool()(tool)
     return server

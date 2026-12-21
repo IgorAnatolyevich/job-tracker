@@ -2,6 +2,7 @@
 
 import subprocess
 import sys
+import tomllib
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -11,10 +12,11 @@ import pytest
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
+import job_tracker
 from job_tracker.settings import default_db_path, follow_up_days_from_env
 
 
-async def _session_run(db: Path, env: dict[str, str]) -> tuple[list[str], dict[str, Any]]:
+async def _session_run(db: Path, env: dict[str, str]) -> tuple[str, list[str], dict[str, Any]]:
     params = StdioServerParameters(
         command=sys.executable,
         args=["-m", "job_tracker"],
@@ -22,7 +24,7 @@ async def _session_run(db: Path, env: dict[str, str]) -> tuple[list[str], dict[s
     )
     with anyio.fail_after(60):
         async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
-            await session.initialize()
+            init = await session.initialize()
             tools = [t.name for t in (await session.list_tools()).tools]
             result = await session.call_tool(
                 "add_application",
@@ -30,7 +32,7 @@ async def _session_run(db: Path, env: dict[str, str]) -> tuple[list[str], dict[s
             )
             assert not result.is_error, result.content
             assert result.structured_content is not None
-            return tools, result.structured_content
+            return init.server_info.version, tools, result.structured_content
 
 
 async def _demo_run(db: Path) -> tuple[list[str], str]:
@@ -78,7 +80,8 @@ def test_database_path_can_be_overridden_by_environment(
 
 def test_the_server_starts_over_stdio_and_reads_its_settings(tmp_path: Path) -> None:
     db = tmp_path / "nested" / "tracker.db"
-    tools, created = anyio.run(_session_run, db, {"JOB_TRACKER_FOLLOW_UP_DAYS": "3"})
+    version, tools, created = anyio.run(_session_run, db, {"JOB_TRACKER_FOLLOW_UP_DAYS": "3"})
+    assert version == job_tracker.__version__
     assert {"add_application", "daily_summary", "undo_status_change"} <= set(tools)
     assert created["follow_up_on"] == (date.today() + timedelta(days=3)).isoformat()
     assert db.exists()
@@ -92,6 +95,19 @@ def test_demo_mode_serves_fictional_data_and_never_opens_the_real_database(
     assert companies == ["Globex"]
     assert "DEMO" in instructions
     assert not db.exists() and not db.parent.exists()
+
+
+def test_the_version_is_the_packages() -> None:
+    with Path("pyproject.toml").open("rb") as file:
+        assert job_tracker.__version__ == tomllib.load(file)["project"]["version"]
+    result = subprocess.run(
+        [sys.executable, "-m", "job_tracker", "--version"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    assert result.stdout.strip() == f"job-tracker-mcp {job_tracker.__version__}"
 
 
 def test_web_options_need_web() -> None:

@@ -1,5 +1,10 @@
 # job-tracker
 
+[![CI](https://github.com/IgorAnatolyevich/job-tracker/actions/workflows/ci.yml/badge.svg)](https://github.com/IgorAnatolyevich/job-tracker/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/job-tracker-mcp)](https://pypi.org/project/job-tracker-mcp/)
+[![Python](https://img.shields.io/pypi/pyversions/job-tracker-mcp)](https://pypi.org/project/job-tracker-mcp/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/IgorAnatolyevich/job-tracker/blob/main/LICENSE)
+
 **Track your job search by talking to your AI assistant: Claude, ChatGPT, Gemini, Copilot or any other app that supports MCP.**
 
 Tell it what happened in plain words: *"applied to Acme as a backend developer today"*,
@@ -126,14 +131,14 @@ are ready to track your own search.
 uvx job-tracker-mcp --web
 ```
 
-opens a dashboard in your browser: key numbers, what to do today, a board by status where
-applications without news since their follow-up was due (a week by default) turn amber and
-after two weeks red, and the analytics as
-charts. Drag a card to another column to change its status; the same rules apply as when the
-assistant does it (statuses only move forward), and a mistake is one click on *Undo*. Click a
-card for its full history and the same moves as buttons. The page refreshes on its own while
-you talk to the assistant. Add `--demo` to try it on the fictional search, or `--read-only` to
-turn the moves off.
+opens a dashboard in your browser: key numbers, what to do today, the analytics as charts, and
+a board by status where applications with no news turn amber after their follow-up is due (a
+week by default) and red after two weeks.
+
+Drag a card to another column to change its status: the same rules apply as when the
+assistant does it, and a mistake is one click on *Undo*. Click a card for its full history.
+The page refreshes on its own while you talk to the assistant. Add `--demo` to try it on the
+fictional search, or `--read-only` to turn the moves off.
 
 ![The dashboard on the demo data](https://raw.githubusercontent.com/IgorAnatolyevich/job-tracker/main/docs/dashboard.png)
 
@@ -171,8 +176,8 @@ right time. Current models from the big providers do this well; small local mode
   was installed to. Use the full path as `"command"`: run `where uvx` (Windows) or
   `which uvx` (macOS) in a terminal and paste the result, e.g.
   `"C:\\Users\\you\\.local\\bin\\uvx.exe"` or `"/Users/you/.local/bin/uvx"`.
-- Still nothing in Claude Desktop: look at the log, `mcp-server-job-tracker.log`, in `%APPDATA%\Claude\logs`
-  (Windows) or `~/Library/Logs/Claude` (macOS).
+- Still nothing in Claude Desktop: look at the log, `mcp-server-job-tracker.log`, in
+  `%APPDATA%\Claude\logs` (Windows) or `~/Library/Logs/Claude` (macOS).
 
 ### Updating
 
@@ -198,17 +203,33 @@ the [releases page](https://github.com/IgorAnatolyevich/job-tracker/releases).
 
 - Everything is stored in one SQLite file: `~/.job-tracker/tracker.db` (on Windows,
   `C:\Users\<you>\.job-tracker\tracker.db`). Back it up by copying it.
-- The tracker itself never goes online. Your AI assistant, of course, sees what you tell it and what
-  the tracker answers, like anything else in your chat.
+- The tracker itself never goes online. Your AI assistant, of course, sees what you tell it
+  and what the tracker answers, like anything else in your chat.
 - `export_csv` saves everything as spreadsheets in `~/.job-tracker/exports/`.
 
-## More
+## Under the hood
 
-- [How it works](https://github.com/IgorAnatolyevich/job-tracker/blob/main/docs/HOW-IT-WORKS.md): every tool and rule, settings, the code's design,
-  and how to develop it.
-- Found a bug or missing something? [Open an issue](https://github.com/IgorAnatolyevich/job-tracker/issues).
+Python 3.13, the official MCP SDK, pydantic and plain SQLite; no other dependencies. The code
+is split into four layers, and each may only use the ones below it:
 
-### Ideas for later
+```mermaid
+flowchart LR
+    I["Interfaces<br/>MCP tools, dashboard, CSV files"] --> S["Services<br/>use cases, one transaction each"]
+    S --> R["Storage<br/>SQLite repositories, migrations"]
+    S --> D["Domain<br/>rules and models, pure functions"]
+    R --> D
+    I -.->|models| D
+```
+
+Every business rule lives in the domain and is tested there, without a database. Tests and
+linters enforce the layering, the size of functions and classes and the documentation, on
+Linux and Windows in CI. The [reference](https://github.com/IgorAnatolyevich/job-tracker/blob/main/docs/HOW-IT-WORKS.md) covers every
+tool, rule and setting, the design decisions and how to develop it; [the
+checklist](https://github.com/IgorAnatolyevich/job-tracker/blob/main/docs/CHECKLIST.md) is what "done" means here.
+
+Found a bug or missing something? [Open an issue](https://github.com/IgorAnatolyevich/job-tracker/issues).
+
+## Ideas for later
 
 - Keep the posting text and salary range with an application
 - Relative dates ("2 weeks ago") and statuses in other languages when importing lists

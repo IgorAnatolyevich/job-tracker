@@ -125,7 +125,7 @@ class ApplicationRepository(Table):
         values = [stored(p) for p in params]
         with self._atomic():
             cursor = self._conn.execute(
-                f"UPDATE applications SET {assignment}, updated_at = ? WHERE id = ?",  # noqa: S608
+                f"UPDATE applications SET {assignment}, updated_at = ? WHERE id = ?",
                 (*values, ts(now), app_id),
             )
             if cursor.rowcount == 0:
@@ -200,5 +200,5 @@ class ApplicationRepository(Table):
         return self._select(f"{where} ORDER BY follow_up_on, id", where.params)
 
     def _select(self, rest: str, params: Sequence[object]) -> list[Application]:
-        rows = self._rows(f"SELECT * FROM applications {rest}", list(params))  # noqa: S608
+        rows = self._rows(f"SELECT * FROM applications {rest}", list(params))
         return [_to_application(row) for row in rows]

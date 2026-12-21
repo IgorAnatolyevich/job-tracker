@@ -47,6 +47,7 @@ folder next to the database.
 | `--read-only` | Dashboard: show only, no moving applications. |
 | `--port` | Dashboard port (default 8765, or a free one if it is taken). |
 | `--no-browser` | Dashboard: print the address instead of opening the browser. |
+| `--version` | Print the version and exit. |
 
 ## Rules the code enforces
 
@@ -56,7 +57,7 @@ folder next to the database.
   the process. An offer ends `rejected` (taken back) or `withdrawn` (declined).
 - `rejected` and `withdrawn` are final. `ghosted` is not: companies do answer late, and a late
   reply moves it to screening or later.
-  A finished application has no follow-up date: finishing clears it, and setting one is refused.
+- A finished application has no follow-up date: finishing clears it, and setting one is refused.
 - A wrong change is undone with `undo_status_change`, which removes it from the history, rather
   than corrected by moving backwards. The history stays a true record for the analytics.
 - Follow-ups plan themselves: sending an application, or moving it to screening, interview or
@@ -174,8 +175,12 @@ business-rule error (`NotAllowedError` and its kind) instead of asking the domai
 The services depend on each other in one direction: `reminders` → `interviews` →
 `applications` ← `imports`, and `reports` on none. `applications` owns an application's
 status and follow-up date; the others change them only through it.
+
 Decisions worth knowing:
 
+- **Input is a model, validated once.** What an interface receives becomes a domain model
+  (`NewApplication`, `NewInterview`, `InterviewChanges`) whose fields carry their limits; the
+  layers below pass the model on instead of a list of loose arguments, and never re-check it.
 - **Injectable clock.** The services take a `clock` function, so tests never depend on real time.
 - **UTC timestamps, local dates.** Instants are stored as UTC ISO strings (sortable as text);
   "today" for follow-ups comes from the machine's local timezone.
@@ -208,8 +213,8 @@ there are no packages to install. With Node.js, the same locally:
 npx eslint@10.17.0 --max-warnings 0
 npx prettier@3.10.3 --write "src/job_tracker/web/static/**/*.{js,css,html}"
 ```
- Before calling a change done, go through
-[the checklist](CHECKLIST.md).
+
+Before calling a change done, go through [the checklist](CHECKLIST.md).
 
 To run your working copy in Claude Desktop, point the config at it:
 

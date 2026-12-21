@@ -7,6 +7,7 @@ instead. The one place that reads the environment and wires everything together.
 import argparse
 from collections.abc import Sequence
 
+from . import __version__
 from .demo import DEMO_NOTICE, demo_tracker
 from .server import build_server
 from .services import Tracker
@@ -48,6 +49,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--no-browser", action="store_true", help="print the dashboard address, do not open it"
     )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return parser
 
 
@@ -83,9 +85,11 @@ def _run_web(tracker: Tracker, args: argparse.Namespace) -> None:
 
 def _run_mcp(tracker: Tracker, settings: Settings, *, demo: bool) -> None:
     if demo:
-        server = build_server(tracker, export_dir=settings.demo_export_dir, notice=DEMO_NOTICE)
+        server = build_server(
+            tracker, export_dir=settings.demo_export_dir, version=__version__, notice=DEMO_NOTICE
+        )
     else:
-        server = build_server(tracker, export_dir=settings.export_dir)
+        server = build_server(tracker, export_dir=settings.export_dir, version=__version__)
     server.run("stdio")
 
 

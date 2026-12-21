@@ -59,6 +59,9 @@ allowed-confusables = ["е"]  # Cyrillic 'е' on purpose: 'ё' is folded into it
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101"]  # pytest uses plain asserts
+# Storage puts only column names from its own code and Where clauses into SQL text;
+# every value goes in as a parameter.
+"src/job_tracker/storage/*.py" = ["S608"]
 # An MCP tool's parameters are the arguments the model sees: they stay flat, one per field.
 "src/job_tracker/server/tools/*.py" = ["PLR0913"]
 
